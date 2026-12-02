@@ -716,7 +716,11 @@ impl ResultGrid {
                 .unwrap_or_else(|| j.clone()),
             v => v.display(usize::MAX).into_owned(),
         };
-        let viewer = cx.new(|cx| EditorView::new(&text, None, 0, cx));
+        let viewer = cx.new(|cx| {
+            let mut v = EditorView::new(&text, None, 0, cx);
+            v.read_only = true;
+            v
+        });
         // after this click is done, or the grid takes focus back
         let handle = viewer.focus_handle(cx);
         window.defer(cx, move |window, _| window.focus(&handle));
@@ -802,7 +806,7 @@ impl Render for ResultGrid {
                             .border_b_1()
                             .border_color(Theme::border())
                             .text_color(Theme::muted())
-                            .child("Value (Esc closes)")
+                            .child("Value (read-only, Esc closes)")
                             .child(
                                 div()
                                     .id("close-viewer")

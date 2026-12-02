@@ -1177,7 +1177,20 @@ fn copy_buttons_and_the_viewer(cx: &mut TestAppContext) {
         });
     });
     press(cx, "enter");
-    assert!(grid.read_with(cx, |g, cx| g.viewer_text(cx)).as_deref() == Some("สวัสดี 😀"));
+    let shown = |cx: &mut VisualTestContext| grid.read_with(cx, |g, cx| g.viewer_text(cx));
+    assert_eq!(shown(cx).as_deref(), Some("สวัสดี 😀"));
+
+    // nothing changes the value, but it still copies
+    cx.write_to_clipboard(ClipboardItem::new_string("pasted".into()));
+    cx.simulate_input("x");
+    press(cx, "backspace delete enter tab P-v P-x P-z P-shift-z");
+    assert_eq!(shown(cx).as_deref(), Some("สวัสดี 😀"));
+    press(cx, "P-a P-c");
+    assert_eq!(clipboard(cx).as_deref(), Some("สวัสดี 😀"));
+
+    // the first escape drops the selection, the next closes
+    press(cx, "escape");
+    assert!(shown(cx).is_some());
     press(cx, "escape");
     assert!(grid.read_with(cx, |g, cx| g.viewer_text(cx)).is_none());
 }
