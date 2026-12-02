@@ -172,6 +172,8 @@ pub struct EditorView {
     placeholder: Option<SharedString>,
     /// Draws every char as a bullet and won't copy, for password fields.
     pub masked: bool,
+    /// Selects, copies and finds, but nothing changes the text.
+    pub read_only: bool,
     /// Find matches to highlight, sorted, in char offsets.
     pub search_matches: Vec<Range<usize>>,
     /// The find bar has a query for this editor, even if nothing matched.
@@ -222,6 +224,7 @@ impl EditorView {
             context: "",
             placeholder: None,
             masked: false,
+            read_only: false,
             search_matches: Vec::new(),
             searching: false,
             run_target: None,
@@ -304,6 +307,13 @@ impl EditorView {
         cx.notify();
     }
 
+    /// An edit that changes the text, which a read-only editor ignores.
+    fn change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor)) {
+        if !self.read_only {
+            self.edit(cx, f);
+        }
+    }
+
     fn page_rows(&self) -> usize {
         self.layout
             .as_ref()
@@ -320,7 +330,7 @@ impl EditorView {
     }
 
     fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
-        if self.masked {
+        if self.masked || self.read_only {
             return;
         }
         let mut copied = (String::new(), false);
@@ -330,6 +340,9 @@ impl EditorView {
     }
 
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
@@ -361,7 +374,7 @@ impl EditorView {
         };
         let range = menu.replace.clone();
         let insert = item.insert.clone();
-        self.edit(cx, |e| {
+        self.change(cx, |e| {
             e.set_selections(vec![Selection::new(range.start, range.end)], 0);
             e.insert(&insert);
         });
@@ -645,12 +658,12 @@ impl EditorView {
 }
 
 macro_rules! on_editor {
-    ($el:expr, $cx:expr, { $($action:ident => $f:expr),* $(,)? }) => {{
+    ($el:expr, $cx:expr, $method:ident, { $($action:ident => $f:expr),* $(,)? }) => {{
         let el = $el;
         $(
             let el = el.on_action($cx.listener(|this: &mut EditorView, _: &$action, _: &mut Window, cx: &mut Context<EditorView>| {
                 let f: fn(&mut Editor) = $f;
-                this.edit(cx, f);
+                this.$method(cx, f);
             }));
         )*
         el
@@ -690,7 +703,7 @@ impl Render for EditorView {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_scroll_wheel(cx.listener(Self::on_scroll));
 
-        let el = on_editor!(el, cx, {
+        let el = on_editor!(el, cx, edit, {
             MoveLeft => |e| e.move_cursors(Motion::Left, false),
             MoveRight => |e| e.move_cursors(Motion::Right, false),
             MoveUp => |e| e.move_cursors(Motion::Up, false),
@@ -711,6 +724,11 @@ impl Render for EditorView {
             MoveDocEnd => |e| e.move_cursors(Motion::DocEnd, false),
             SelectDocStart => |e| e.move_cursors(Motion::DocStart, true),
             SelectDocEnd => |e| e.move_cursors(Motion::DocEnd, true),
+            SelectAll => |e| e.select_all(),
+            SelectNextOccurrence => |e| e.select_next_occurrence(),
+            SelectAllOccurrences => |e| e.select_all_occurrences(),
+        });
+        let el = on_editor!(el, cx, change, {
             Backspace => |e| e.backspace(),
             Delete => |e| e.delete_forward(),
             DeleteWordLeft => |e| e.delete_word_left(),
@@ -718,9 +736,6 @@ impl Render for EditorView {
             DeleteToLineStart => |e| e.delete_to_line_start(),
             Undo => |e| { e.undo(); },
             Redo => |e| { e.redo(); },
-            SelectAll => |e| e.select_all(),
-            SelectNextOccurrence => |e| e.select_next_occurrence(),
-            SelectAllOccurrences => |e| e.select_all_occurrences(),
         });
         if self.single_line {
             return el.child(EditorElement { view: cx.entity() });
@@ -732,17 +747,19 @@ impl Render for EditorView {
             .on_action(cx.listener(|this, _: &PageDown, _, cx| this.page(false, false, cx)))
             .on_action(cx.listener(|this, _: &SelectPageUp, _, cx| this.page(true, true, cx)))
             .on_action(cx.listener(|this, _: &SelectPageDown, _, cx| this.page(false, true, cx)));
-        let el = on_editor!(el, cx, {
+        let el = on_editor!(el, cx, edit, {
+            SelectLine => |e| e.select_line(),
+            AddCursorAbove => |e| e.add_cursor_vertical(false),
+            AddCursorBelow => |e| e.add_cursor_vertical(true),
+            SplitSelectionIntoLines => |e| e.split_selection_into_lines(),
+        });
+        let el = on_editor!(el, cx, change, {
             Newline => |e| e.newline(),
             Tab => |e| e.tab(),
             Indent => |e| e.indent(),
             Outdent => |e| e.outdent(),
             InsertLineBelow => |e| e.insert_line(true),
             InsertLineAbove => |e| e.insert_line(false),
-            SelectLine => |e| e.select_line(),
-            AddCursorAbove => |e| e.add_cursor_vertical(false),
-            AddCursorBelow => |e| e.add_cursor_vertical(true),
-            SplitSelectionIntoLines => |e| e.split_selection_into_lines(),
             ToggleComment => |e| e.toggle_comment(),
             MoveLinesUp => |e| e.move_lines(false),
             MoveLinesDown => |e| e.move_lines(true),
@@ -765,7 +782,7 @@ impl Render for EditorView {
                     this.accept_completion(None, cx);
                 } else {
                     this.completion = None;
-                    this.edit(cx, |e| e.newline());
+                    this.change(cx, |e| e.newline());
                 }
             }))
             .on_action(cx.listener(|this, _: &DismissCompletion, _, cx| {
@@ -850,6 +867,9 @@ impl EntityInputHandler for EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         // a single-line input takes text as-is: no bracket pairing, and keys
         // like tab that fell through unhandled don't become characters
         let filtered;
@@ -883,6 +903,9 @@ impl EntityInputHandler for EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         let range = range_utf16
             .map(|r| self.range_from_utf16(&r))
             .or(self.marked_range.clone())
