@@ -2551,3 +2551,44 @@ fn each_workspace_keeps_its_own_tabs(cx: &mut TestAppContext) {
     assert!(cx.has_pending_prompt());
     cx.simulate_prompt_answer("Cancel");
 }
+
+#[gpui::test]
+async fn a_read_only_session_refuses_writes_and_caps_rows(cx: &mut TestAppContext) {
+    // the session runs on the database runtime's threads
+    cx.executor().allow_parking();
+    cx.update(test_connections);
+    let path = tempfile::tempdir().unwrap().keep().join("shop.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE items (id INTEGER); INSERT INTO items VALUES (1), (2), (3);")
+        .unwrap();
+    drop(db);
+    let mut saved = honcho_config::SavedConnection::new("shop", DriverKind::Sqlite);
+    saved.host = path.to_string_lossy().into();
+
+    let session = cx
+        .update(|cx| crate::connections::open_read_only_session(saved, cx))
+        .await
+        .unwrap();
+    let got = session
+        .execute("SELECT id FROM items ORDER BY id")
+        .collect(2)
+        .await
+        .unwrap();
+    assert!(got.truncated);
+    assert_eq!(got.results[0].rows.len(), 2);
+
+    let err = session
+        .execute("INSERT INTO items VALUES (4)")
+        .collect(2)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, honcho_db::DbError::ReadOnly { .. }),
+        "{err:?}"
+    );
+    let n: i64 = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM items", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 3);
+}

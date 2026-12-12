@@ -320,6 +320,39 @@ async fn read_only_sees_statements_without_semicolons() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn read_only_runs_in_a_transaction_that_is_rolled_back() {
+    if !enabled() {
+        return;
+    }
+    let rt = DbRuntime::new().unwrap();
+    let connect = |read_only| {
+        rt.connect(
+            Arc::new(SqlServerDriver),
+            ConnectConfig {
+                read_only,
+                ..config()
+            },
+            SessionOptions::default(),
+        )
+    };
+    let ro = connect(true).await.unwrap();
+    let events = run(&ro, "SELECT @@TRANCOUNT").await;
+    assert_eq!(rows_of(&events), vec![vec![Value::Int(1)]]);
+    assert!(!ro.in_transaction().await.unwrap());
+    // a failing read still leaves no transaction behind
+    let events = run(&ro, "SELECT 1 FROM no_such_table").await;
+    assert!(
+        matches!(events.last(), Some(QueryEvent::Finished(Err(_)))),
+        "{events:?}"
+    );
+    assert!(!ro.in_transaction().await.unwrap());
+
+    let rw = connect(false).await.unwrap();
+    let events = run(&rw, "SELECT @@TRANCOUNT").await;
+    assert_eq!(rows_of(&events), vec![vec![Value::Int(0)]]);
+}
+
 // Pull, edit and apply routines in their own schema, in `analytics`,
 // which no other test puts routines in.
 it!(project_round_trip, |s| {

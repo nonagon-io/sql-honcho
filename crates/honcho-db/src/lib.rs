@@ -27,7 +27,7 @@ mod value;
 pub use driver::{Canceller, Connection, Driver};
 pub use error::DbError;
 pub use plan::{Plan, PlanFormat, PlanNode};
-pub use runtime::{DbRuntime, QueryHandle, RunMode, Session, SessionOptions};
+pub use runtime::{Collected, DbRuntime, QueryHandle, ResultSet, RunMode, Session, SessionOptions};
 pub use sink::ResultSink;
 pub use types::*;
 pub use value::Value;

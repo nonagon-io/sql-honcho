@@ -9,8 +9,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::tunnel::Tunnel;
 use crate::types::{
-    Capabilities, ColumnInfo, ConnectConfig, IndexInfo, ObjectKind, ObjectRef, QueryEvent,
-    QueryStats, RoutineParam, Scope,
+    Capabilities, Column, ColumnInfo, ConnectConfig, IndexInfo, Message, ObjectKind, ObjectRef,
+    QueryEvent, QueryStats, RoutineParam, Row, Scope,
 };
 use crate::{Connection, DbError, Driver, Result, ResultSink};
 
@@ -507,6 +507,57 @@ impl QueryHandle {
     pub fn cancel_token(&self) -> CancellationToken {
         self.cancel.clone()
     }
+
+    /// Reads the whole run into memory, keeping at most `max_rows` rows
+    /// across all result sets. Past that the query is cancelled, so a big
+    /// table isn't read to the end only to be thrown away.
+    pub async fn collect(mut self, max_rows: usize) -> Result<Collected> {
+        let mut out = Collected::default();
+        let mut kept = 0;
+        while let Some(event) = self.next().await {
+            match event {
+                QueryEvent::Columns(columns) => out.results.push(ResultSet {
+                    columns,
+                    rows: Vec::new(),
+                }),
+                QueryEvent::Rows(rows) => {
+                    let room = max_rows - kept;
+                    if rows.len() > room && !out.truncated {
+                        out.truncated = true;
+                        self.cancel();
+                    }
+                    if let Some(set) = out.results.last_mut() {
+                        set.rows.extend(rows.into_iter().take(room));
+                        kept = out.results.iter().map(|r| r.rows.len()).sum();
+                    }
+                }
+                QueryEvent::Message(m) => out.messages.push(m),
+                QueryEvent::Done { .. } | QueryEvent::Plan(_) => {}
+                QueryEvent::Finished(Ok(stats)) => out.stats = Some(stats),
+                QueryEvent::Finished(Err(DbError::Cancelled)) if out.truncated => {}
+                QueryEvent::Finished(Err(e)) => return Err(e),
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// One result set read into memory.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ResultSet {
+    pub columns: Vec<Column>,
+    pub rows: Vec<Row>,
+}
+
+/// What `QueryHandle::collect` read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Collected {
+    pub results: Vec<ResultSet>,
+    pub messages: Vec<Message>,
+    /// More rows came than the limit allowed, and the rest were dropped.
+    pub truncated: bool,
+    /// `None` when the run was cancelled at the limit.
+    pub stats: Option<QueryStats>,
 }
 
 impl Drop for QueryHandle {

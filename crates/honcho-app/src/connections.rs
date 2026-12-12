@@ -123,6 +123,22 @@ pub fn open_session(
     database: Option<String>,
     cx: &App,
 ) -> Task<Result<Session, DbError>> {
+    open(saved, database, false, cx)
+}
+
+/// Opens a separate read-only session for a saved connection, whether or
+/// not the connection itself is read-only. Writes are refused before they
+/// run, and the server is told the session is read-only where it can be.
+pub fn open_read_only_session(saved: SavedConnection, cx: &App) -> Task<Result<Session, DbError>> {
+    open(saved, None, true, cx)
+}
+
+fn open(
+    saved: SavedConnection,
+    database: Option<String>,
+    force_read_only: bool,
+    cx: &App,
+) -> Task<Result<Session, DbError>> {
     let Some(driver) = driver(saved.driver) else {
         return Task::ready(Err(DbError::Unsupported("this driver")));
     };
@@ -134,6 +150,7 @@ pub fn open_session(
             .map_err(|e| DbError::Other(e.to_string()))?;
         let config = ConnectConfig {
             database: database.or(config.database.clone()),
+            read_only: config.read_only || force_read_only,
             ..config
         };
         runtime
