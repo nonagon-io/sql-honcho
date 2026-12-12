@@ -2592,3 +2592,54 @@ async fn a_read_only_session_refuses_writes_and_caps_rows(cx: &mut TestAppContex
         .unwrap();
     assert_eq!(n, 3);
 }
+
+#[gpui::test]
+fn results_from_elsewhere_open_in_a_read_only_tab(cx: &mut TestAppContext) {
+    use honcho_db::{Collected, Column, Message, ResultSet, Value};
+    let (ws, cx) = open(cx, vec![]);
+    let set = |n: i64| ResultSet {
+        columns: vec![Column::new("id", "int")],
+        rows: (0..n).map(|i| vec![Value::Int(i)]).collect(),
+    };
+    let collected = Collected {
+        results: vec![set(2), set(3)],
+        messages: vec![Message::warning("careful")],
+        truncated: true,
+        stats: None,
+    };
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_results(
+            "alice · prod-report".into(),
+            "select id from items".into(),
+            DriverKind::Postgres,
+            collected,
+            window,
+            cx,
+        )
+    });
+    assert_eq!(ws.read_with(cx, |ws, _| ws.tab_count()), 2);
+    let editor = ws.read_with(cx, |ws, _| ws.active_editor().clone());
+    editor.read_with(cx, |e, _| {
+        assert_eq!(e.title(), "alice · prod-report");
+        assert!(e.read_only);
+        assert!(!e.is_dirty());
+    });
+    let q = query_tab(&ws, cx);
+    q.read_with(cx, |q, cx| {
+        let out = q.output.as_ref().unwrap();
+        let rows: Vec<usize> = out.sets.iter().map(|g| g.read(cx).rows.len()).collect();
+        assert_eq!(rows, vec![2, 3]);
+        let texts: Vec<&str> = out.messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec![
+                "careful",
+                "Only the first 5 rows were kept; there were more."
+            ]
+        );
+    });
+
+    // typing changes nothing
+    cx.simulate_input("x");
+    assert_eq!(text(&ws, cx), "select id from items");
+}

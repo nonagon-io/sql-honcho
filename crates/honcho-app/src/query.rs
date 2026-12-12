@@ -13,7 +13,7 @@ use gpui::{
 use honcho_config::{ColorTag, SavedConnection};
 use honcho_core::{complete, Editor};
 use honcho_db::script;
-use honcho_db::{DbError, DriverKind, MessageLevel, ObjectRef, QueryEvent, RunMode};
+use honcho_db::{Collected, DbError, DriverKind, MessageLevel, ObjectRef, QueryEvent, RunMode};
 use tokio_util::sync::CancellationToken;
 
 use crate::catalog::{self, Catalog, Catalogs};
@@ -773,6 +773,35 @@ impl QueryTab {
         let out = self.output.get_or_insert_with(Output::default);
         out.message(level, text, line);
         out.shown = out.messages_ix();
+    }
+
+    /// Shows results read somewhere else, as if this tab had run them.
+    pub fn show_results(&mut self, kind: DriverKind, collected: Collected, cx: &mut Context<Self>) {
+        let mut out = Output::default();
+        let mut total = 0;
+        for set in collected.results {
+            total += set.rows.len();
+            let grid = cx.new(|cx| {
+                let mut g = ResultGrid::new(kind, set.columns, cx);
+                g.append(set.rows, cx);
+                g.finish(cx);
+                g
+            });
+            out.sets.push(grid);
+        }
+        for m in collected.messages {
+            out.message(m.level, m.text, None);
+        }
+        if collected.truncated {
+            out.message(
+                MessageLevel::Warning,
+                format!("Only the first {total} rows were kept; there were more."),
+                None,
+            );
+        }
+        self.output = Some(out);
+        self.panel_collapsed = false;
+        cx.notify();
     }
 
     pub fn run(&mut self, target: Target, cx: &mut Context<Self>) {

@@ -24,7 +24,7 @@ use crate::theme::{self, EditorFont, Theme, FONT_SIZE};
 use crate::workspace_form::{WorkspaceForm, WorkspaceFormEvent};
 use honcho_config::{SavedConnection, SavedWorkspace};
 use honcho_db::project::{Manifest, Project};
-use honcho_db::{DriverKind, ObjectRef, RoutineParam};
+use honcho_db::{Collected, DriverKind, ObjectRef, RoutineParam};
 
 actions!(
     workspace,
@@ -743,6 +743,28 @@ impl Workspace {
         self.query_tabs.insert(editor.entity_id(), query);
         self.tabs.push(editor);
         self.activate(self.tabs.len() - 1, window, cx);
+    }
+
+    /// Opens a tab showing `sql`, read-only, with results that were run
+    /// elsewhere. `title` names the tab.
+    pub fn open_results(
+        &mut self,
+        title: String,
+        sql: String,
+        kind: DriverKind,
+        collected: Collected,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.new_tab(sql, None, window, cx);
+        let editor = self.active_editor().clone();
+        editor.update(cx, |e, cx| {
+            e.read_only = true;
+            e.label = Some(title);
+            cx.notify();
+        });
+        let query = self.active_query_tab().clone();
+        query.update(cx, |q, cx| q.show_results(kind, collected, cx));
     }
 
     fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
