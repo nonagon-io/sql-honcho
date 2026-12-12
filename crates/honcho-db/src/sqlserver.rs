@@ -60,6 +60,7 @@ impl Driver for SqlServerDriver {
         Ok(Box::new(SqlServerConnection {
             client: Some(client),
             cancel: Mutex::default(),
+            read_only: config.read_only,
         }))
     }
 }
@@ -182,6 +183,10 @@ pub struct SqlServerConnection {
     client: Option<Client>,
     /// Fired by the canceller handed out for the current run.
     cancel: Mutex<CancellationToken>,
+    /// SQL Server has no read-only session, so each run happens in a
+    /// transaction that is rolled back, in case a read slips past the
+    /// keyword check.
+    read_only: bool,
 }
 
 impl SqlServerConnection {
@@ -294,11 +299,25 @@ impl Connection for SqlServerConnection {
 
     async fn execute(&mut self, sql: &str, sink: &mut ResultSink) -> Result<()> {
         let token = self.cancel.lock().unwrap().clone();
+        let read_only = self.read_only;
         let client = self.client()?;
-        for batch in split(sql) {
-            run(client, &batch, sink, &token).await?;
+        if read_only {
+            exec(client, "BEGIN TRANSACTION").await?;
         }
-        Ok(())
+        let result = async {
+            for batch in split(sql) {
+                run(client, &batch, sink, &token).await?;
+            }
+            Ok(())
+        }
+        .await;
+        if read_only {
+            let undone = exec(client, "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").await;
+            if result.is_ok() {
+                undone?;
+            }
+        }
+        result
     }
 
     async fn explain(&mut self, sql: &str, analyze: bool) -> Result<Plan> {

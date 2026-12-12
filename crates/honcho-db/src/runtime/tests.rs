@@ -549,3 +549,48 @@ async fn read_only_sessions_explain_writes_but_dont_analyze_them() {
     let events = collect(s.run("select 3", RunMode::Explain { analyze: true })).await;
     assert!(plan_of(&events).is_some());
 }
+
+#[tokio::test]
+async fn collect_keeps_every_result_set_under_the_limit() {
+    let rt = DbRuntime::new().unwrap();
+    let s = session(&rt).await;
+    let got = s
+        .execute("rows 2; warn careful; rows 3")
+        .collect(10)
+        .await
+        .unwrap();
+    assert_eq!(got.results.len(), 2);
+    assert_eq!(got.results[0].columns[0].name, "id");
+    assert_eq!(got.results[0].rows.len(), 2);
+    assert_eq!(got.results[1].rows.len(), 3);
+    assert_eq!(got.messages, vec![Message::warning("careful")]);
+    assert!(!got.truncated);
+    assert!(got.stats.is_some());
+}
+
+#[tokio::test]
+async fn collect_stops_at_the_limit_across_result_sets() {
+    let rt = DbRuntime::new().unwrap();
+    let s = session(&rt).await;
+    let got = s.execute("rows 3; rows 5000").collect(5).await.unwrap();
+    assert!(got.truncated);
+    assert_eq!(got.results[0].rows.len(), 3);
+    assert_eq!(got.results[1].rows.len(), 2);
+
+    // exactly the limit isn't truncated
+    let got = s.execute("rows 5").collect(5).await.unwrap();
+    assert!(!got.truncated);
+    assert_eq!(got.results[0].rows.len(), 5);
+}
+
+#[tokio::test]
+async fn collect_passes_errors_on() {
+    let rt = DbRuntime::new().unwrap();
+    let s = session(&rt).await;
+    let err = s
+        .execute("rows 1; error boom")
+        .collect(10)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("boom"), "{err}");
+}

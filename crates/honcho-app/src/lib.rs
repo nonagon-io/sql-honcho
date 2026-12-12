@@ -2,7 +2,7 @@ mod browser;
 mod catalog;
 mod commands;
 mod connection_dialog;
-mod connections;
+pub mod connections;
 mod editor_view;
 mod find;
 mod grid;
