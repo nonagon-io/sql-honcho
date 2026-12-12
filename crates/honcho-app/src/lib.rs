@@ -19,7 +19,7 @@ mod routine_form;
 #[cfg(test)]
 mod tests;
 mod theme;
-mod workspace;
+pub mod workspace;
 mod workspace_form;
 
 use std::path::PathBuf;

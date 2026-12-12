@@ -174,6 +174,8 @@ pub struct EditorView {
     pub masked: bool,
     /// Selects, copies and finds, but nothing changes the text.
     pub read_only: bool,
+    /// The tab title in place of the file name, for text that isn't a file.
+    pub label: Option<String>,
     /// Find matches to highlight, sorted, in char offsets.
     pub search_matches: Vec<Range<usize>>,
     /// The find bar has a query for this editor, even if nothing matched.
@@ -225,6 +227,7 @@ impl EditorView {
             placeholder: None,
             masked: false,
             read_only: false,
+            label: None,
             search_matches: Vec::new(),
             searching: false,
             run_target: None,
@@ -272,6 +275,9 @@ impl EditorView {
     }
 
     pub fn title(&self) -> String {
+        if let Some(label) = &self.label {
+            return label.clone();
+        }
         match &self.path {
             Some(p) => p
                 .file_name()
