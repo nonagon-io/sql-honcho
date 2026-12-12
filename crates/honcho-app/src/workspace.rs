@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     actions, anchored, canvas, deferred, div, point, prelude::*, px, App, Bounds, Context,
-    CursorStyle, Decorations, Entity, EntityId, ExternalPaths, FocusHandle, Focusable,
+    CursorStyle, Decorations, ElementId, Entity, EntityId, ExternalPaths, FocusHandle, Focusable,
     HitboxBehavior, MouseButton, Pixels, Point, PromptLevel, ResizeEdge, SharedString, Size,
     Subscription, Task, Window,
 };
@@ -17,6 +17,7 @@ use crate::editor_view::EditorView;
 use crate::find::{self, FindBar};
 use crate::keymap::Platform;
 use crate::palette::{CommandPalette, PaletteEvent};
+use crate::plugin::Panel;
 use crate::project_pane::{ProjectEvent, ProjectPane};
 use crate::query::{Origin, QueryTab, TabEvent};
 use crate::routine_form::{FormEvent, RoutineForm};
@@ -51,6 +52,8 @@ actions!(
 enum Sidebar {
     Database,
     Project,
+    /// Index into `panels`.
+    Plugin(usize),
 }
 
 pub struct Workspace {
@@ -78,6 +81,8 @@ pub struct Workspace {
     project_panes: HashMap<PathBuf, Entity<ProjectPane>>,
     diff: Option<Entity<DiffView>>,
     sidebar: Sidebar,
+    /// Sidebar tabs added by plugins.
+    panels: Vec<Panel>,
     show_browser: bool,
     /// Pointer x and pane width when dragging the browser's edge began.
     browser_drag: Option<(Pixels, Pixels)>,
@@ -115,6 +120,7 @@ impl Workspace {
             project_panes: HashMap::new(),
             diff: None,
             sidebar: Sidebar::Database,
+            panels: Vec::new(),
             browser_drag: None,
             browser,
             query_tabs: HashMap::new(),
@@ -127,6 +133,12 @@ impl Workspace {
             palette: None,
         };
         this.subscribe_browser(window, cx);
+        this.panels = crate::plugin::panels(window, cx);
+        for p in &mut this.panels {
+            if let Some(sub) = p.watch(cx) {
+                this.subscriptions.push(sub);
+            }
+        }
         // connection checks pause while the window is in the background
         cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
@@ -1492,6 +1504,9 @@ impl Render for Workspace {
                                         (Sidebar::Project, None) => {
                                             self.render_no_project(cx).into_any_element()
                                         }
+                                        (Sidebar::Plugin(ix), _) => {
+                                            self.panels[ix].view.clone().into_any_element()
+                                        }
                                         _ => self.browser.clone().into_any_element(),
                                     },
                                 ))
@@ -1701,15 +1716,34 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub(crate) fn shown_plugin(&self) -> Option<usize> {
+        match self.sidebar {
+            Sidebar::Plugin(ix) => Some(ix),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plugin_tabs(&self, cx: &App) -> Vec<(String, Option<usize>)> {
+        self.panels
+            .iter()
+            .map(|p| (p.label.to_string(), p.badge_count(cx)))
+            .collect()
+    }
+
+    #[cfg(test)]
     pub(crate) fn palette(&self) -> Option<Entity<CommandPalette>> {
         self.palette.as_ref().map(|(p, _)| p.clone())
     }
 
     fn render_sidebar_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tab = |id: &'static str, text: &'static str, which: Sidebar| {
+        let tab = |id: ElementId, text: SharedString, badge: Option<usize>, which: Sidebar| {
             let active = self.sidebar == which;
             div()
                 .id(id)
+                .flex()
+                .items_center()
+                .gap_1()
                 .px_2()
                 .py_1()
                 .cursor_pointer()
@@ -1726,6 +1760,15 @@ impl Workspace {
                 })
                 .hover(|d| d.text_color(Theme::text()))
                 .child(text)
+                .children(badge.map(|n| {
+                    div()
+                        .px_1()
+                        .rounded_sm()
+                        .bg(Theme::accent())
+                        .text_color(Theme::text())
+                        .text_size(px(10.))
+                        .child(n.to_string())
+                }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.sidebar = which;
                     cx.notify();
@@ -1740,8 +1783,27 @@ impl Workspace {
             .border_b_1()
             .border_color(Theme::border())
             .text_size(px(12.))
-            .child(tab("sidebar-database", "Database", Sidebar::Database))
-            .child(tab("sidebar-project", "Project", Sidebar::Project))
+            .child(tab(
+                "sidebar-database".into(),
+                "Database".into(),
+                None,
+                Sidebar::Database,
+            ))
+            .child(tab(
+                "sidebar-project".into(),
+                "Project".into(),
+                None,
+                Sidebar::Project,
+            ))
+            .children(self.panels.iter().enumerate().map(|(ix, p)| {
+                tab(
+                    ElementId::NamedInteger("sidebar-plugin".into(), ix as u64),
+                    p.label.clone(),
+                    p.badge_count(cx),
+                    Sidebar::Plugin(ix),
+                )
+                .debug_selector(move || format!("sidebar-plugin-{ix}"))
+            }))
     }
 
     fn render_no_project(&self, cx: &mut Context<Self>) -> impl IntoElement {
