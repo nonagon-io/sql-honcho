@@ -8,6 +8,10 @@ description = "A native SQL editor and database client"
 homepage = "https://github.com/nonagon-io/sql-honcho"
 build = "build.rs"
 
+[lib]
+name = "honcho_app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "sql-honcho"
 path = "src/main.rs"
