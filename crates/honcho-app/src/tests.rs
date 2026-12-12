@@ -2643,3 +2643,63 @@ fn results_from_elsewhere_open_in_a_read_only_tab(cx: &mut TestAppContext) {
     cx.simulate_input("x");
     assert_eq!(text(&ws, cx), "select id from items");
 }
+
+struct Inbox {
+    waiting: usize,
+}
+
+impl gpui::Render for Inbox {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::ParentElement;
+        gpui::div().child("inbox")
+    }
+}
+
+#[derive(Clone, Default)]
+struct TestPlugin {
+    inits: std::rc::Rc<std::cell::Cell<usize>>,
+    inbox: std::rc::Rc<std::cell::RefCell<Option<Entity<Inbox>>>>,
+}
+
+impl crate::Plugin for TestPlugin {
+    fn init(&self, _: &mut App) {
+        self.inits.set(self.inits.get() + 1);
+    }
+
+    fn panels(&self, _: &mut gpui::Window, cx: &mut App) -> Vec<crate::Panel> {
+        let inbox = cx.new(|_| Inbox { waiting: 0 });
+        *self.inbox.borrow_mut() = Some(inbox.clone());
+        vec![crate::Panel::new("Inbox", inbox).badge(|i: &Inbox| i.waiting)]
+    }
+}
+
+#[gpui::test]
+fn plugins_add_sidebar_tabs_with_badges(cx: &mut TestAppContext) {
+    let plugin = TestPlugin::default();
+    let installed = plugin.clone();
+    cx.update(|cx| crate::plugin::install(vec![Box::new(installed)], cx));
+    assert_eq!(plugin.inits.get(), 1);
+
+    let (ws, cx) = open(cx, vec![]);
+    let tabs = |cx: &mut VisualTestContext| ws.read_with(cx, |ws, cx| ws.plugin_tabs(cx));
+    assert_eq!(tabs(cx), vec![("Inbox".to_string(), None)]);
+
+    let inbox = plugin.inbox.borrow().clone().unwrap();
+    inbox.update(cx, |i, cx| {
+        i.waiting = 2;
+        cx.notify();
+    });
+    assert_eq!(tabs(cx), vec![("Inbox".to_string(), Some(2))]);
+
+    assert_eq!(ws.read_with(cx, |ws, _| ws.shown_plugin()), None);
+    let at = cx
+        .debug_bounds("sidebar-plugin-0")
+        .expect("the tab")
+        .center();
+    cx.simulate_click(at, gpui::Modifiers::default());
+    assert_eq!(ws.read_with(cx, |ws, _| ws.shown_plugin()), Some(0));
+}

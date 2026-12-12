@@ -9,6 +9,7 @@ mod grid;
 mod keymap;
 mod palette;
 mod plan_view;
+pub mod plugin;
 mod prompt;
 mod query;
 mod reach;
@@ -29,6 +30,7 @@ use gpui::{
     WindowDecorations, WindowOptions,
 };
 
+pub use plugin::{Panel, Plugin};
 use workspace::Workspace;
 
 /// A bare binary has no bundle to take an icon from, so the Dock would show
@@ -50,11 +52,12 @@ fn set_dock_icon() {
 
 /// Opens the main window with `paths` (SQL files or folders) and runs until
 /// the last window closes.
-pub fn run(paths: Vec<PathBuf>) {
+pub fn run(paths: Vec<PathBuf>, plugins: Vec<Box<dyn Plugin>>) {
     Application::new().run(move |cx: &mut App| {
         theme::init_font(cx);
         keymap::install(cx);
         connections::Connections::init(cx);
+        plugin::install(plugins, cx);
         #[cfg(target_os = "macos")]
         set_dock_icon();
         if keymap::Platform::current() == keymap::Platform::Linux {
