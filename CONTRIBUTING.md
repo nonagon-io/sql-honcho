@@ -38,6 +38,7 @@ merged:
 - The AI assistant
 - Enterprise drivers (Oracle, Snowflake, BigQuery, ClickHouse, Redshift)
 - Test data generation
+- Query requests: sending a query to a teammate to review and run on their connection
 - Team features: sync, shared workspaces, audit logs, approvals, SSO
 
 Some of these will also have a basic free version in the core. If you're
