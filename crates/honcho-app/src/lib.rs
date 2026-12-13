@@ -19,7 +19,7 @@ mod project_pane;
 mod routine_form;
 #[cfg(test)]
 mod tests;
-mod theme;
+pub mod theme;
 pub mod workspace;
 mod workspace_form;
 
