@@ -2750,3 +2750,19 @@ fn a_plugins_text_input_edits_and_takes_its_own_keys(cx: &mut TestAppContext) {
         assert_eq!(f.input.text(cx), "x", "set_text selects")
     });
 }
+
+#[gpui::test]
+fn the_query_at_the_cursor_is_what_run_would_run(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx, vec![]);
+    cx.simulate_input("select 1;\nselect 2;");
+    let at = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |ws, cx| ws.query_at_cursor(DriverKind::MySql, cx))
+    };
+    assert_eq!(at(&ws, cx).unwrap().trim_end_matches(';'), "select 2");
+    set_cursor(&ws, cx, 3);
+    assert_eq!(at(&ws, cx).unwrap().trim_end_matches(';'), "select 1");
+    ws.update(cx, |ws, cx| {
+        ws.active_editor().update(cx, |e, _| e.editor.select_all())
+    });
+    assert_eq!(at(&ws, cx).unwrap(), "select 1;\nselect 2;");
+}
