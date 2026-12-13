@@ -961,27 +961,7 @@ impl Render for ConnectionDialog {
 
         let field = |label: &'static str, input: &Entity<EditorView>, width: Option<f32>| {
             let focused = input.focus_handle(cx).is_focused(window);
-            let input_box = div()
-                .h(px(26.))
-                .px_1p5()
-                .flex()
-                .items_center()
-                .bg(Theme::input_bg())
-                .rounded_sm()
-                .border_1()
-                .border_color(if focused {
-                    Theme::accent()
-                } else {
-                    Theme::border()
-                })
-                .overflow_hidden()
-                .child(
-                    div()
-                        .flex_1()
-                        .h(px(18.))
-                        .overflow_hidden()
-                        .child(input.clone()),
-                );
+            let input_box = crate::input::field_box(input, focused);
             let input_box = match width {
                 Some(w) => input_box.w(px(w)).flex_none(),
                 None => input_box.flex_1(),

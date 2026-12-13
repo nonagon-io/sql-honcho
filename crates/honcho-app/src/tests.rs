@@ -2703,3 +2703,50 @@ fn plugins_add_sidebar_tabs_with_badges(cx: &mut TestAppContext) {
     cx.simulate_click(at, gpui::Modifiers::default());
     assert_eq!(ws.read_with(cx, |ws, _| ws.shown_plugin()), Some(0));
 }
+
+gpui::actions!(input_test, [Submitted]);
+
+struct Form {
+    input: crate::TextInput,
+    submitted: Option<String>,
+}
+
+impl gpui::Render for Form {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement, ParentElement};
+        gpui::div()
+            .on_action(cx.listener(|this, _: &Submitted, _, cx| {
+                this.submitted = Some(this.input.text(cx));
+            }))
+            .child(self.input.render(window, cx))
+    }
+}
+
+#[gpui::test]
+fn a_plugins_text_input_edits_and_takes_its_own_keys(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        theme::init_font(cx);
+        keymap::install(cx);
+        cx.bind_keys([gpui::KeyBinding::new("enter", Submitted, Some("TestField"))]);
+    });
+    let (form, cx) = cx.add_window_view(|_, cx| Form {
+        input: crate::TextInput::new("TestField", "Address", cx),
+        submitted: None,
+    });
+    form.update_in(cx, |f, window, cx| f.input.focus(window, cx));
+    cx.simulate_input("10.0.0.5:8642");
+    cx.simulate_keystrokes("backspace enter");
+    form.read_with(cx, |f, _| {
+        assert_eq!(f.submitted.as_deref(), Some("10.0.0.5:864"))
+    });
+
+    form.update(cx, |f, cx| f.input.set_text("100.64.0.1:8642", cx));
+    cx.simulate_input("x");
+    form.read_with(cx, |f, cx| {
+        assert_eq!(f.input.text(cx), "x", "set_text selects")
+    });
+}
