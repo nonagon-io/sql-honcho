@@ -228,6 +228,12 @@ impl Workspace {
         &self.tabs[self.active]
     }
 
+    /// What Run would execute in the active tab: the selection, or the
+    /// statement at the cursor, split the way `kind` splits scripts.
+    pub fn query_at_cursor(&self, kind: DriverKind, cx: &App) -> Result<String, &'static str> {
+        crate::query::target(&self.active_editor().read(cx).editor, kind, false).map(|t| t.text)
+    }
+
     pub(crate) fn active_query_tab(&self) -> &Entity<QueryTab> {
         &self.query_tabs[&self.active_editor().entity_id()]
     }
