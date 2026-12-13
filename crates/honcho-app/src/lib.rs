@@ -6,6 +6,7 @@ pub mod connections;
 mod editor_view;
 mod find;
 mod grid;
+pub mod input;
 mod keymap;
 mod palette;
 mod plan_view;
@@ -30,6 +31,7 @@ use gpui::{
     WindowDecorations, WindowOptions,
 };
 
+pub use input::TextInput;
 pub use plugin::{Panel, Plugin};
 use workspace::Workspace;
 
