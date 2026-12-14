@@ -47,6 +47,8 @@ actions!(
         ShowCommandPalette,
         /// Closes the dialog a plugin opened with [`Workspace::open_modal`].
         CloseModal,
+        /// Closes the panel a plugin opened with [`Workspace::open_drawer`].
+        CloseDrawer,
     ]
 );
 
@@ -105,6 +107,10 @@ pub struct Workspace {
     modal: Option<Modal>,
     toast: Option<(SharedString, Task<()>)>,
     tools: Vec<gpui::AnyView>,
+    /// A plugin's panel over the right side, and how many times one has
+    /// opened, so each opening slides in.
+    drawer: Option<(gpui::AnyView, usize)>,
+    drawers_opened: usize,
     center: Entity<crate::notifications::Center>,
     notifications_open: bool,
 }
@@ -148,6 +154,8 @@ impl Workspace {
             modal: None,
             toast: None,
             tools: Vec::new(),
+            drawer: None,
+            drawers_opened: 0,
             center: crate::notifications::center(cx),
             notifications_open: false,
         };
@@ -1709,6 +1717,7 @@ impl Render for Workspace {
                 this.toggle_palette(window, cx)
             }))
             .on_action(cx.listener(|this, _: &CloseModal, window, cx| this.close_modal(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseDrawer, _, cx| this.close_drawer(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(Some(1.), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(Some(-1.), cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(None, cx)))
@@ -1815,7 +1824,8 @@ impl Render for Workspace {
                                                 .right(px(22.))
                                                 .child(self.find.clone()),
                                         )
-                                    }),
+                                    })
+                                    .children(self.render_drawer(cx)),
                             ),
                     ),
             )
@@ -2003,6 +2013,77 @@ impl Workspace {
             .unwrap_or_else(|| self.active_editor().focus_handle(cx));
         window.focus(&back);
         cx.notify();
+    }
+
+    /// Shows `view` in a panel over the right side of the editor. The window
+    /// stays usable behind it; the view draws its own header and close
+    /// button, which can dispatch [`CloseDrawer`].
+    pub fn open_drawer<V: Render>(&mut self, view: Entity<V>, cx: &mut Context<Self>) {
+        if self.shows_drawer(view.entity_id()) {
+            return;
+        }
+        self.drawers_opened += 1;
+        self.drawer = Some((view.into(), self.drawers_opened));
+        cx.notify();
+    }
+
+    pub fn close_drawer(&mut self, cx: &mut Context<Self>) {
+        if self.drawer.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Opens it, or closes it if it's the one showing.
+    pub fn toggle_drawer<V: Render>(&mut self, view: Entity<V>, cx: &mut Context<Self>) {
+        if self.shows_drawer(view.entity_id()) {
+            self.close_drawer(cx);
+        } else {
+            self.open_drawer(view, cx);
+        }
+    }
+
+    pub fn shows_drawer(&self, view: EntityId) -> bool {
+        self.drawer
+            .as_ref()
+            .is_some_and(|(v, _)| v.entity_id() == view)
+    }
+
+    fn render_drawer(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        use gpui::{Animation, AnimationExt};
+        const WIDTH: f32 = 380.;
+        let (view, opened) = self.drawer.as_ref()?;
+        Some(
+            div()
+                .id("drawer")
+                .debug_selector(|| "drawer".into())
+                .key_context("Drawer")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(px(WIDTH))
+                .occlude()
+                .flex()
+                .flex_col()
+                .bg(Theme::panel())
+                .border_l_1()
+                .border_color(Theme::border())
+                .shadow_lg()
+                .text_size(px(12.))
+                .text_color(Theme::text())
+                .on_action(
+                    cx.listener(|this, _: &crate::editor_view::Cancel, _, cx| {
+                        this.close_drawer(cx)
+                    }),
+                )
+                .child(view.clone())
+                .with_animation(
+                    ("drawer-open", *opened),
+                    Animation::new(std::time::Duration::from_millis(160))
+                        .with_easing(gpui::ease_out_quint()),
+                    |d, t| d.right(px(-WIDTH * (1. - t))),
+                ),
+        )
     }
 
     pub fn has_modal(&self) -> bool {
