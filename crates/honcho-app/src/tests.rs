@@ -2987,3 +2987,52 @@ fn plugins_ring_the_bell_and_add_tools(cx: &mut TestAppContext) {
     click("bell", cx);
     assert!(!ws.read_with(cx, |ws, _| ws.notifications_open()));
 }
+
+struct SharingPanel;
+
+impl gpui::Render for SharingPanel {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement, ParentElement, StatefulInteractiveElement};
+        gpui::div().child("Sharing").child(
+            gpui::div()
+                .id("sharing-close")
+                .debug_selector(|| "sharing-close".into())
+                .child("✕")
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(crate::workspace::CloseDrawer), cx)
+                }),
+        )
+    }
+}
+
+#[gpui::test]
+fn a_plugins_drawer_opens_over_the_editor(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx, vec![]);
+    let panel = cx.update(|_, cx| cx.new(|_| SharingPanel));
+    let id = panel.entity_id();
+    let shown = |cx: &mut VisualTestContext| ws.read_with(cx, |ws, _| ws.shows_drawer(id));
+
+    ws.update(cx, |ws, cx| ws.toggle_drawer(panel.clone(), cx));
+    assert!(shown(cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("drawer").is_some());
+    // the editor still takes typing
+    cx.simulate_input("select 1");
+    assert_eq!(text(&ws, cx), "select 1");
+
+    // the slide-in runs on the real clock
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let at = cx.debug_bounds("sharing-close").expect("✕").center();
+    cx.simulate_click(at, gpui::Modifiers::default());
+    assert!(!shown(cx));
+
+    ws.update(cx, |ws, cx| ws.toggle_drawer(panel.clone(), cx));
+    ws.update(cx, |ws, cx| ws.toggle_drawer(panel.clone(), cx));
+    assert!(!shown(cx));
+}
