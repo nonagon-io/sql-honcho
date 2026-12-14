@@ -4,12 +4,13 @@
 
 use std::ops::Range;
 
-use gpui::{Action, Keystroke, Menu, MenuItem};
+use gpui::{Action, App, Keystroke, Menu, MenuItem};
 
 use crate::browser;
 use crate::editor_view as ed;
 use crate::find;
 use crate::keymap::{self, Platform};
+use crate::plugin::{self, Place};
 use crate::query;
 use crate::workspace;
 
@@ -145,9 +146,51 @@ pub fn menus(p: Platform) -> Vec<MenuSpec> {
     out
 }
 
+/// The menus with the plugins' commands that are shown right now, each
+/// plugin group after a separator at the end of its menu.
+pub fn menus_with_plugins(p: Platform, cx: &App) -> Vec<MenuSpec> {
+    let mut out = menus(p);
+    let commands = plugin::commands(cx);
+    for place in [
+        Place::App,
+        Place::File,
+        Place::Edit,
+        Place::Connection,
+        Place::View,
+    ] {
+        let name = match place {
+            Place::App if p == Platform::Mac => "sql-honcho",
+            Place::App => "Help",
+            Place::File => "File",
+            Place::Edit => "Edit",
+            Place::Connection => "Connection",
+            Place::View => "View",
+        };
+        let mut entries: Vec<Entry> = commands
+            .iter()
+            .filter(|c| c.place == place && (c.shown)(cx))
+            .map(|c| Entry::Command(c.label, c.action))
+            .collect();
+        let Some(menu) = out.iter_mut().find(|m| m.name == name) else {
+            continue;
+        };
+        if entries.is_empty() {
+            continue;
+        }
+        entries.insert(0, Entry::Separator);
+        if name == "sql-honcho" {
+            // About, then these, then Quit
+            menu.entries.splice(1..1, entries);
+        } else {
+            menu.entries.extend(entries);
+        }
+    }
+    out
+}
+
 /// The menus for the macOS menu bar, which shows the shortcuts itself.
-pub fn native_menus() -> Vec<Menu> {
-    menus(Platform::current())
+pub fn native_menus(cx: &App) -> Vec<Menu> {
+    menus_with_plugins(Platform::current(), cx)
         .into_iter()
         .map(|m| Menu {
             name: m.name.into(),
@@ -175,10 +218,13 @@ pub struct Command {
     pub shortcut: Option<String>,
 }
 
-pub fn palette_commands(p: Platform) -> Vec<Command> {
-    let bindings = keymap::bindings(p);
+pub fn palette_commands(p: Platform, cx: &App) -> Vec<Command> {
+    palette_from(menus_with_plugins(p, cx), &keymap::all_bindings(p, cx), p)
+}
+
+fn palette_from(menus: Vec<MenuSpec>, bindings: &[keymap::Binding], p: Platform) -> Vec<Command> {
     let mut out = Vec::new();
-    for m in menus(p) {
+    for m in menus {
         for e in m.entries {
             let Entry::Command(label, action) = e else {
                 continue;
@@ -195,7 +241,7 @@ pub fn palette_commands(p: Platform) -> Vec<Command> {
             out.push(Command {
                 label: format!("{menu}: {}", label.trim_end_matches('…')),
                 action,
-                shortcut: shortcut_in(&bindings, &*action(), p),
+                shortcut: shortcut_in(bindings, &*action(), p),
             });
         }
     }
@@ -204,8 +250,8 @@ pub fn palette_commands(p: Platform) -> Vec<Command> {
 
 /// The first binding for the action that works from the editor or
 /// anywhere, written the platform's way.
-pub fn shortcut(action: &dyn Action, p: Platform) -> Option<String> {
-    shortcut_in(&keymap::bindings(p), action, p)
+pub fn shortcut(action: &dyn Action, p: Platform, cx: &App) -> Option<String> {
+    shortcut_in(&keymap::all_bindings(p, cx), action, p)
 }
 
 fn shortcut_in(bindings: &[keymap::Binding], action: &dyn Action, p: Platform) -> Option<String> {
@@ -344,7 +390,7 @@ mod tests {
     #[test]
     fn every_menu_command_is_in_the_palette_on_every_platform() {
         for p in [Platform::Mac, Platform::Windows, Platform::Linux] {
-            let commands = palette_commands(p);
+            let commands = palette_from(menus(p), &keymap::bindings(p), p);
             for m in menus(p) {
                 for e in m.entries {
                     if let Entry::Command(label, action) = e {
@@ -362,6 +408,10 @@ mod tests {
                 "{p:?} can quit"
             );
         }
+    }
+
+    fn shortcut(action: &dyn Action, p: Platform) -> Option<String> {
+        shortcut_in(&keymap::bindings(p), action, p)
     }
 
     #[test]

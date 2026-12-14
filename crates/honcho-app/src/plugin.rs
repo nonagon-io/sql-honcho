@@ -2,7 +2,9 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyView, App, Context, Entity, Global, Render, SharedString, Subscription, Window};
+use gpui::{
+    Action, AnyView, App, Context, Entity, Global, Render, SharedString, Subscription, Window,
+};
 
 use crate::workspace::Workspace;
 
@@ -15,7 +17,77 @@ pub trait Plugin: 'static {
     fn panels(&self, _window: &mut Window, _cx: &mut App) -> Vec<Panel> {
         Vec::new()
     }
+
+    /// Commands for the menus and the command palette. Asked again each
+    /// time the menus are rebuilt, so call [`refresh_menus`] when what
+    /// [`Command::shown_when`] looks at changes.
+    fn commands(&self) -> Vec<Command> {
+        Vec::new()
+    }
 }
+
+/// Which menu a plugin command goes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Under About: the app menu on macOS, Help elsewhere.
+    App,
+    File,
+    Edit,
+    Connection,
+    View,
+}
+
+/// A menu item and palette entry. The plugin handles the action itself,
+/// with `cx.on_action` in [`Plugin::init`].
+pub struct Command {
+    pub(crate) label: &'static str,
+    pub(crate) place: Place,
+    pub(crate) action: fn() -> Box<dyn Action>,
+    pub(crate) keys: Option<&'static str>,
+    pub(crate) shown: fn(&App) -> bool,
+}
+
+impl Command {
+    pub fn new(label: &'static str, place: Place, action: fn() -> Box<dyn Action>) -> Self {
+        Self {
+            label,
+            place,
+            action,
+            keys: None,
+            shown: |_| true,
+        }
+    }
+
+    /// A shortcut that works anywhere in the window, written the way gpui
+    /// parses it. "P-" stands for cmd on macOS and ctrl elsewhere, so
+    /// "P-alt-s" is ⌥⌘S on a Mac.
+    pub fn keys(mut self, keys: &'static str) -> Self {
+        self.keys = Some(keys);
+        self
+    }
+
+    /// Hides the command from the menus and the palette while this is
+    /// false. The shortcut stays bound, so the action handler should check
+    /// too.
+    pub fn shown_when(mut self, shown: fn(&App) -> bool) -> Self {
+        self.shown = shown;
+        self
+    }
+}
+
+/// Rebuilds the menus, for when a plugin command's `shown_when` changes.
+pub fn refresh_menus(cx: &mut App) {
+    cx.set_menus(crate::commands::native_menus(cx));
+    let n = cx.try_global::<MenusChanged>().map_or(0, |m| m.0);
+    cx.set_global(MenusChanged(n + 1));
+}
+
+/// Bumped by [`refresh_menus`], so windows drawing their own menu bar
+/// rebuild it.
+#[derive(Default)]
+pub(crate) struct MenusChanged(usize);
+
+impl Global for MenusChanged {}
 
 type Badge = Box<dyn Fn(&App) -> Option<usize>>;
 type Watch = Box<dyn FnOnce(&mut Context<Workspace>) -> Subscription>;
@@ -83,4 +155,11 @@ pub(crate) fn panels(window: &mut Window, cx: &mut App) -> Vec<Panel> {
         .map(|p| p.0.clone())
         .unwrap_or_default();
     plugins.iter().flat_map(|p| p.panels(window, cx)).collect()
+}
+
+/// Every plugin's commands, shown or not.
+pub(crate) fn commands(cx: &App) -> Vec<Command> {
+    cx.try_global::<Plugins>()
+        .map(|p| p.0.iter().flat_map(|p| p.commands()).collect())
+        .unwrap_or_default()
 }

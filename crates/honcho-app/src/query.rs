@@ -1324,7 +1324,7 @@ impl QueryTab {
         };
         let p = crate::keymap::Platform::current();
         let item = |id: &'static str, label: &'static str, action: Box<dyn gpui::Action>| {
-            let shortcut = crate::commands::shortcut(&*action, p);
+            let shortcut = crate::commands::shortcut(&*action, p, cx);
             div()
                 .id(id)
                 .debug_selector(move || id.into())

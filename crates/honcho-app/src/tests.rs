@@ -2663,11 +2663,31 @@ impl gpui::Render for Inbox {
 struct TestPlugin {
     inits: std::rc::Rc<std::cell::Cell<usize>>,
     inbox: std::rc::Rc<std::cell::RefCell<Option<Entity<Inbox>>>>,
+    toggled: std::rc::Rc<std::cell::Cell<usize>>,
 }
 
+gpui::actions!(plugin_test, [EnterKey, ToggleInbox]);
+
+#[derive(Default)]
+struct Licensed(bool);
+
+impl gpui::Global for Licensed {}
+
 impl crate::Plugin for TestPlugin {
-    fn init(&self, _: &mut App) {
+    fn init(&self, cx: &mut App) {
         self.inits.set(self.inits.get() + 1);
+        let toggled = self.toggled.clone();
+        cx.on_action(move |_: &ToggleInbox, _| toggled.set(toggled.get() + 1));
+    }
+
+    fn commands(&self) -> Vec<crate::Command> {
+        use crate::{Command, Place};
+        vec![
+            Command::new("Enter Key…", Place::App, || Box::new(EnterKey)),
+            Command::new("Inbox", Place::View, || Box::new(ToggleInbox))
+                .keys("P-alt-i")
+                .shown_when(|cx| cx.try_global::<Licensed>().is_some_and(|l| l.0)),
+        ]
     }
 
     fn panels(&self, _: &mut gpui::Window, cx: &mut App) -> Vec<crate::Panel> {
@@ -2765,4 +2785,60 @@ fn the_query_at_the_cursor_is_what_run_would_run(cx: &mut TestAppContext) {
         ws.active_editor().update(cx, |e, _| e.editor.select_all())
     });
     assert_eq!(at(&ws, cx).unwrap(), "select 1;\nselect 2;");
+}
+
+#[gpui::test]
+fn plugin_commands_join_the_menus_and_palette(cx: &mut TestAppContext) {
+    use crate::commands::{menus_with_plugins, palette_commands, Entry};
+    let plugin = TestPlugin::default();
+    let installed = plugin.clone();
+    cx.update(|cx| crate::plugin::install(vec![Box::new(installed)], cx));
+    let (_ws, cx) = open(cx, vec![]);
+
+    let labels = |p: Platform, menu: &str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            menus_with_plugins(p, cx)
+                .into_iter()
+                .find(|m| m.name == menu)
+                .unwrap()
+                .entries
+                .iter()
+                .map(|e| match e {
+                    Entry::Command(l, _) => *l,
+                    Entry::Separator => "-",
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        labels(Platform::Mac, "sql-honcho", cx),
+        [
+            "About sql-honcho",
+            "-",
+            "Enter Key…",
+            "-",
+            "Quit sql-honcho"
+        ]
+    );
+    assert_eq!(
+        labels(Platform::Linux, "Help", cx),
+        ["About sql-honcho", "-", "Enter Key…"]
+    );
+    assert!(!labels(Platform::Linux, "View", cx).contains(&"Inbox"));
+
+    cx.update(|_, cx| {
+        cx.set_global(Licensed(true));
+        crate::plugin::refresh_menus(cx);
+    });
+    assert_eq!(labels(Platform::Linux, "View", cx).last(), Some(&"Inbox"));
+    let inbox = cx.update(|_, cx| {
+        palette_commands(Platform::Mac, cx)
+            .into_iter()
+            .find(|c| c.label == "View: Inbox")
+            .and_then(|c| c.shortcut)
+    });
+    assert_eq!(inbox.as_deref(), Some("⌥⌘I"));
+
+    cx.simulate_keystrokes(&format!("{}-alt-i", Platform::current().primary()));
+    assert_eq!(plugin.toggled.get(), 1);
 }
