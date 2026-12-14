@@ -41,6 +41,11 @@ impl TextInput {
         self.view.focus_handle(cx).focus(window);
     }
 
+    /// For a dialog that should open with this field focused.
+    pub fn focus_handle(&self, cx: &App) -> gpui::FocusHandle {
+        self.view.focus_handle(cx)
+    }
+
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         self.view.focus_handle(cx).is_focused(window)
     }

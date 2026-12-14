@@ -269,6 +269,7 @@ fn editor(p: Platform) -> Vec<Binding> {
             ("escape", Cancel, EDITOR),
             ("escape", Cancel, Some("DiffView")),
             ("escape", Cancel, Some("ProjectPane")),
+            ("escape", Cancel, Some("PluginModal")),
             ("P-/", ToggleComment, EDITOR),
             ("alt-up", MoveLinesUp, EDITOR),
             ("alt-down", MoveLinesDown, EDITOR),

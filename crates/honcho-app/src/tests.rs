@@ -2842,3 +2842,77 @@ fn plugin_commands_join_the_menus_and_palette(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(&format!("{}-alt-i", Platform::current().primary()));
     assert_eq!(plugin.toggled.get(), 1);
 }
+
+struct KeyDialog {
+    input: crate::TextInput,
+}
+
+impl Focusable for KeyDialog {
+    fn focus_handle(&self, cx: &App) -> gpui::FocusHandle {
+        self.input.focus_handle(cx)
+    }
+}
+
+impl gpui::Render for KeyDialog {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement, ParentElement, StatefulInteractiveElement};
+        gpui::div().child(self.input.render(window, cx)).child(
+            gpui::div()
+                .id("key-done")
+                .debug_selector(|| "key-done".into())
+                .child("Done")
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(crate::workspace::CloseModal), cx)
+                }),
+        )
+    }
+}
+
+#[gpui::test]
+fn plugins_open_dialogs_and_toasts(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.on_action(|_: &EnterKey, cx| {
+            Workspace::with_active(cx, |ws, window, cx| {
+                let dialog = cx.new(|cx| KeyDialog {
+                    input: crate::TextInput::new("KeyField", "License", cx),
+                });
+                ws.open_modal(dialog, window, cx);
+            });
+        });
+    });
+    let (ws, cx) = open(cx, vec![]);
+    let open_dialog = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.dispatch_action(Box::new(EnterKey), cx));
+        assert!(ws.read_with(cx, |ws, _| ws.has_modal()));
+    };
+
+    open_dialog(cx);
+    // typing goes to the dialog, and escape gives the editor focus back
+    cx.simulate_input("abc");
+    assert_eq!(text(&ws, cx), "");
+    cx.simulate_keystrokes("escape");
+    assert!(!ws.read_with(cx, |ws, _| ws.has_modal()));
+    cx.simulate_input("x");
+    assert_eq!(text(&ws, cx), "x");
+
+    open_dialog(cx);
+    let at = cx.debug_bounds("key-done").expect("the button").center();
+    cx.simulate_click(at, gpui::Modifiers::default());
+    assert!(!ws.read_with(cx, |ws, _| ws.has_modal()));
+
+    ws.update(cx, |ws, cx| ws.toast("Pro is on", cx));
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.shown_toast().map(String::from)),
+        Some("Pro is on".into())
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.shown_toast().map(String::from)),
+        None
+    );
+}
