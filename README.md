@@ -11,8 +11,11 @@ grid.
 
 ## Install
 
-Builds for macOS, Windows and Linux are on the
-[releases page](https://github.com/nonagon-io/sql-honcho/releases).
+This repo is the open core. Official builds are made by Nonagon from it
+plus the closed Pro features, which unlock with a license; everything here
+works without one. Builds up to v0.1.0 are on the
+[releases page](https://github.com/nonagon-io/sql-honcho/releases), or
+build it yourself as below.
 
 - macOS: open the .dmg and drag sql-honcho to Applications. It isn't
   signed with a Developer ID yet, so the first time right-click it and pick
@@ -22,11 +25,6 @@ Builds for macOS, Windows and Linux are on the
 - Linux: install the .deb (`sudo apt install ./sql-honcho_*.deb`), or make
   the AppImage executable and run it, or unpack the tarball, which has the
   usual `bin` and `share` layout.
-
-To make a release, bump `version` in the root Cargo.toml and push a matching
-tag (`v0.1.0`). The Release workflow builds everything and attaches it to a
-GitHub release. The scripts it runs are in `packaging/` and work locally
-too.
 
 ## Build
 
