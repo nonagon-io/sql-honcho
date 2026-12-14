@@ -1154,7 +1154,9 @@ impl Workspace {
     }
 
     fn about(&mut self, _: &About, window: &mut Window, cx: &mut Context<Self>) {
-        let title = format!("sql-honcho {}", env!("CARGO_PKG_VERSION"));
+        // release builds of the full app set their own version
+        let version = option_env!("HONCHO_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+        let title = format!("sql-honcho {version}");
         let answer = window.prompt(
             PromptLevel::Info,
             &title,
