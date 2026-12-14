@@ -104,6 +104,9 @@ pub struct Workspace {
     palette: Option<(Entity<CommandPalette>, Option<FocusHandle>)>,
     modal: Option<Modal>,
     toast: Option<(SharedString, Task<()>)>,
+    tools: Vec<gpui::AnyView>,
+    center: Entity<crate::notifications::Center>,
+    notifications_open: bool,
 }
 
 impl Workspace {
@@ -144,7 +147,19 @@ impl Workspace {
             palette: None,
             modal: None,
             toast: None,
+            tools: Vec::new(),
+            center: crate::notifications::center(cx),
+            notifications_open: false,
         };
+        let sub = cx.observe(&this.center, |this, center, cx| {
+            // arrivals while the list is open are seen already
+            if this.notifications_open {
+                center.update(cx, |c, cx| c.seen(cx));
+            }
+            cx.notify();
+        });
+        this.subscriptions.push(sub);
+        this.tools = crate::plugin::tools(window, cx);
         this.subscribe_browser(window, cx);
         if !this.menus.is_empty() {
             let sub = cx.observe_global::<crate::plugin::MenusChanged>(|this, cx| {
@@ -1271,71 +1286,282 @@ impl Workspace {
             .bg(Theme::panel())
             .border_b_1()
             .border_color(Theme::border())
-            .overflow_hidden()
-            .children(self.tabs.iter().enumerate().map(|(ix, tab)| {
-                let t = tab.read(cx);
-                let active = ix == self.active;
-                let dirty = t.is_dirty();
-                let label: SharedString = t.title().into();
-                let query = self.query_tabs[&tab.entity_id()].read(cx);
-                let color = query.color().map(connections::color);
-                let running = query.is_running();
+            .child(
                 div()
                     .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_2()
-                    .pl_3()
-                    .pr_2()
+                    .flex_1()
+                    .min_w_0()
                     .h_full()
-                    .border_t_2()
-                    .border_color(match color {
-                        Some(c) => c,
-                        None if active => Theme::accent(),
-                        None => Theme::panel(),
-                    })
-                    .when(active, |d| d.bg(Theme::tab_active()))
-                    // a tinted tab makes it hard to forget which server it's on
-                    .when_some(color, |d, c| {
-                        d.bg(c.opacity(if active { 0.18 } else { 0.1 }))
-                    })
-                    .text_color(if active {
-                        Theme::text()
-                    } else {
-                        Theme::muted()
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| this.activate(ix, window, cx)),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |this, _, window, cx| this.close(ix, window, cx)),
-                    )
-                    .when(running, |d| {
-                        d.child(div().text_color(Theme::accent()).child("▶"))
-                    })
-                    .child(label)
-                    .child(
+                    .overflow_hidden()
+                    .children(self.tabs.iter().enumerate().map(|(ix, tab)| {
+                        let t = tab.read(cx);
+                        let active = ix == self.active;
+                        let dirty = t.is_dirty();
+                        let label: SharedString = t.title().into();
+                        let query = self.query_tabs[&tab.entity_id()].read(cx);
+                        let color = query.color().map(connections::color);
+                        let running = query.is_running();
                         div()
-                            .w(px(16.))
-                            .h(px(16.))
                             .flex()
+                            .flex_none()
                             .items_center()
-                            .justify_center()
-                            .rounded_sm()
-                            .text_color(Theme::muted())
-                            .hover(|d| d.bg(Theme::border()).text_color(Theme::text()))
-                            .child(if dirty { "●" } else { "×" })
+                            .gap_2()
+                            .pl_3()
+                            .pr_2()
+                            .h_full()
+                            .border_t_2()
+                            .border_color(match color {
+                                Some(c) => c,
+                                None if active => Theme::accent(),
+                                None => Theme::panel(),
+                            })
+                            .when(active, |d| d.bg(Theme::tab_active()))
+                            // a tinted tab makes it hard to forget which server it's on
+                            .when_some(color, |d, c| {
+                                d.bg(c.opacity(if active { 0.18 } else { 0.1 }))
+                            })
+                            .text_color(if active {
+                                Theme::text()
+                            } else {
+                                Theme::muted()
+                            })
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.close(ix, window, cx);
+                                    this.activate(ix, window, cx)
                                 }),
-                            ),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Middle,
+                                cx.listener(move |this, _, window, cx| this.close(ix, window, cx)),
+                            )
+                            .when(running, |d| {
+                                d.child(div().text_color(Theme::accent()).child("▶"))
+                            })
+                            .child(label)
+                            .child(
+                                div()
+                                    .w(px(16.))
+                                    .h(px(16.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_sm()
+                                    .text_color(Theme::muted())
+                                    .hover(|d| d.bg(Theme::border()).text_color(Theme::text()))
+                                    .child(if dirty { "●" } else { "×" })
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.close(ix, window, cx);
+                                        }),
+                                    ),
+                            )
+                    })),
+            )
+            .child(self.render_tools(cx))
+    }
+
+    fn render_tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let unseen = self.center.read(cx).unseen;
+        let open = self.notifications_open;
+        let bell = div()
+            .id("bell")
+            .debug_selector(|| "bell".into())
+            .relative()
+            .size(px(26.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|d| d.bg(Theme::border()))
+            .when(open, |d| d.bg(Theme::tab_active()))
+            .child(gpui::svg().path("icons/bell.svg").size(px(16.)).text_color(
+                if unseen > 0 || open {
+                    Theme::text()
+                } else {
+                    Theme::muted()
+                },
+            ))
+            .when(unseen > 0, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(0.))
+                        .right(px(-2.))
+                        .min_w(px(14.))
+                        .h(px(14.))
+                        .px(px(3.))
+                        .rounded_full()
+                        .bg(Theme::accent())
+                        .text_color(gpui::white())
+                        .text_size(px(9.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(unseen.to_string()),
+                )
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_notifications(cx);
+                }),
+            )
+            .when(open, |d| {
+                d.child(
+                    deferred(
+                        div()
+                            .absolute()
+                            .top(px(30.))
+                            .right_0()
+                            .child(self.render_notifications(cx)),
                     )
-            }))
+                    .with_priority(2),
+                )
+            });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .h_full()
+            .children(self.tools.iter().cloned())
+            .child(bell)
+    }
+
+    fn toggle_notifications(&mut self, cx: &mut Context<Self>) {
+        self.notifications_open = !self.notifications_open;
+        if self.notifications_open {
+            self.close_menu(cx);
+            self.center.update(cx, |c, cx| c.seen(cx));
+        }
+        cx.notify();
+    }
+
+    fn render_notifications(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = std::time::Instant::now();
+        let entries = &self.center.read(cx).entries;
+        let rows = entries.iter().map(|e| {
+            let id = e.id;
+            div()
+                .id(("notification", id.0))
+                .debug_selector(move || format!("notification-{}", id.0))
+                .flex()
+                .gap_2p5()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(Theme::border())
+                .cursor_pointer()
+                .hover(|d| d.bg(Theme::tab_active()))
+                .child(
+                    div().pt(px(4.)).flex_none().child(
+                        div()
+                            .size(px(8.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(e.n.color)
+                            .when(!e.opened, |d| d.bg(e.n.color)),
+                    ),
+                )
+                .child(
+                    div()
+                        .w(px(286.))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .when(e.opened, |d| d.text_color(Theme::muted()))
+                                .child(crate::notifications::fit(&e.n.title)),
+                        )
+                        .children(e.n.body.as_ref().map(|b| {
+                            div()
+                                .text_color(Theme::muted())
+                                .child(crate::notifications::fit(b))
+                        })),
+                )
+                .child(
+                    div()
+                        .w(px(44.))
+                        .flex()
+                        .justify_end()
+                        .text_color(Theme::muted())
+                        .child(crate::notifications::ago(now - e.at)),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.notifications_open = false;
+                    let open = this.center.update(cx, |c, cx| c.open(id, cx));
+                    if let Some(open) = open {
+                        open(this, window, cx);
+                    }
+                    cx.notify();
+                }))
+        });
+        div()
+            .occlude()
+            .w(px(390.))
+            .bg(Theme::panel())
+            .border_1()
+            .border_color(Theme::border())
+            .rounded_lg()
+            .shadow_lg()
+            .text_size(px(12.))
+            .text_color(Theme::text())
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .px_3()
+                    .py_2p5()
+                    .border_b_1()
+                    .border_color(Theme::border())
+                    .text_color(Theme::muted())
+                    .child("Notifications")
+                    .when(!entries.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .id("notifications-clear")
+                                .text_color(Theme::accent())
+                                .cursor_pointer()
+                                .child("Clear")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.center.update(cx, |c, cx| c.clear(cx))
+                                })),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .id("notification-list")
+                    .max_h(px(420.))
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .when(entries.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .px_3()
+                                .py_2p5()
+                                .text_color(Theme::muted())
+                                .child("Nothing yet."),
+                        )
+                    }),
+            )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unseen_notifications(&self, cx: &App) -> usize {
+        self.center.read(cx).unseen
+    }
+
+    #[cfg(test)]
+    pub(crate) fn notifications_open(&self) -> bool {
+        self.notifications_open
     }
 
     fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1599,6 +1825,23 @@ impl Render for Workspace {
             .children(self.workspace_form.clone())
             .children(self.diff.clone())
             .children(self.palette.as_ref().map(|(p, _)| p.clone()))
+            .when(self.notifications_open, |d| {
+                // a click anywhere else, the bell included, closes the list
+                d.child(
+                    div()
+                        .id("notifications-backdrop")
+                        .absolute()
+                        .size_full()
+                        .occlude()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.notifications_open = false;
+                                cx.notify();
+                            }),
+                        ),
+                )
+            })
             .children(self.render_toast())
             .children(self.modal.as_ref().map(|m| self.render_modal(m, cx)))
     }

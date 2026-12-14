@@ -2916,3 +2916,74 @@ fn plugins_open_dialogs_and_toasts(cx: &mut TestAppContext) {
         None
     );
 }
+
+struct ShareButton;
+
+impl gpui::Render for ShareButton {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement, ParentElement};
+        gpui::div()
+            .debug_selector(|| "share-tool".into())
+            .child("Share")
+    }
+}
+
+struct ToolPlugin;
+
+impl crate::Plugin for ToolPlugin {
+    fn tools(&self, _: &mut gpui::Window, cx: &mut App) -> Vec<gpui::AnyView> {
+        vec![cx.new(|_| ShareButton).into()]
+    }
+}
+
+#[gpui::test]
+fn plugins_ring_the_bell_and_add_tools(cx: &mut TestAppContext) {
+    use crate::notifications::{dismiss, notify};
+    use crate::Notification;
+    cx.update(|cx| crate::plugin::install(vec![Box::new(ToolPlugin)], cx));
+    let (ws, cx) = open(cx, vec![]);
+    assert!(cx.debug_bounds("share-tool").is_some());
+
+    let unseen =
+        |cx: &mut VisualTestContext| ws.read_with(cx, |ws, cx| ws.unseen_notifications(cx));
+    let first = cx.update(|_, cx| {
+        notify(
+            Notification::new("tea wants to run a query")
+                .body("Local · checking totals")
+                .on_open(|ws, _, cx| ws.toast("opened", cx)),
+            cx,
+        )
+    });
+    let second = cx.update(|_, cx| notify(Notification::new("Someone paired with you"), cx));
+    assert_eq!(unseen(cx), 2);
+    cx.update(|_, cx| dismiss(second, cx));
+    assert_eq!(unseen(cx), 1);
+
+    let click = |sel: &'static str, cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds(sel).expect(sel).center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+    };
+    click("bell", cx);
+    assert!(ws.read_with(cx, |ws, _| ws.notifications_open()));
+    assert_eq!(unseen(cx), 0);
+    // arriving while the list is open counts as seen
+    cx.update(|_, cx| notify(Notification::new("tea is confirmed"), cx));
+    assert_eq!(unseen(cx), 0);
+
+    let row: &'static str = format!("notification-{}", first.0).leak();
+    click(row, cx);
+    assert!(!ws.read_with(cx, |ws, _| ws.notifications_open()));
+    assert_eq!(
+        ws.read_with(cx, |ws, _| ws.shown_toast().map(String::from)),
+        Some("opened".into())
+    );
+
+    // the bell closes what it opened
+    click("bell", cx);
+    click("bell", cx);
+    assert!(!ws.read_with(cx, |ws, _| ws.notifications_open()));
+}

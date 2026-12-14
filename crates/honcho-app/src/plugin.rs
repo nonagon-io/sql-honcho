@@ -18,6 +18,18 @@ pub trait Plugin: 'static {
         Vec::new()
     }
 
+    /// Views shown at the right end of the tab bar, before the bell. Each
+    /// draws its own button and hides itself by rendering nothing.
+    fn tools(&self, _window: &mut Window, _cx: &mut App) -> Vec<AnyView> {
+        Vec::new()
+    }
+
+    /// Files for `svg().path(..)`, such as `("pro/people.svg", bytes)`.
+    /// Asked once, before the app starts.
+    fn assets(&self) -> Vec<(&'static str, &'static [u8])> {
+        Vec::new()
+    }
+
     /// Commands for the menus and the command palette. Asked again each
     /// time the menus are rebuilt, so call [`refresh_menus`] when what
     /// [`Command::shown_when`] looks at changes.
@@ -162,4 +174,13 @@ pub(crate) fn commands(cx: &App) -> Vec<Command> {
     cx.try_global::<Plugins>()
         .map(|p| p.0.iter().flat_map(|p| p.commands()).collect())
         .unwrap_or_default()
+}
+
+/// Every plugin's tool buttons for a new window.
+pub(crate) fn tools(window: &mut Window, cx: &mut App) -> Vec<AnyView> {
+    let plugins = cx
+        .try_global::<Plugins>()
+        .map(|p| p.0.clone())
+        .unwrap_or_default();
+    plugins.iter().flat_map(|p| p.tools(window, cx)).collect()
 }
