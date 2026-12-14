@@ -127,12 +127,19 @@ impl Workspace {
             find,
             menus: match Platform::current() {
                 Platform::Mac => Vec::new(),
-                p => commands::menus(p),
+                p => commands::menus_with_plugins(p, cx),
             },
             open_menu: None,
             palette: None,
         };
         this.subscribe_browser(window, cx);
+        if !this.menus.is_empty() {
+            let sub = cx.observe_global::<crate::plugin::MenusChanged>(|this, cx| {
+                this.menus = commands::menus_with_plugins(Platform::current(), cx);
+                cx.notify();
+            });
+            this.subscriptions.push(sub);
+        }
         this.panels = crate::plugin::panels(window, cx);
         for p in &mut this.panels {
             if let Some(sub) = p.watch(cx) {
@@ -1648,7 +1655,7 @@ impl Workspace {
                         .hover(|d| d.bg(Theme::accent_dim()))
                         .child(div().flex_1().child(*label))
                         .children(
-                            commands::shortcut(&*action(), p)
+                            commands::shortcut(&*action(), p, cx)
                                 .map(|s| div().text_color(Theme::muted()).child(s)),
                         )
                         .on_mouse_down(

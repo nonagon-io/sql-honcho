@@ -50,7 +50,7 @@ impl CommandPalette {
         let sub = cx.observe(&input, |this, _, cx| this.refilter(cx));
         let mut this = Self {
             input,
-            commands: commands::palette_commands(Platform::current()),
+            commands: commands::palette_commands(Platform::current(), cx),
             recent: load_recent(cx),
             shown: Vec::new(),
             selected: 0,

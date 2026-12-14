@@ -147,12 +147,24 @@ fn bind(cx: &mut App) {
     let p = Platform::current();
     let mapper = cx.keyboard_mapper().clone();
     let mut all = native_menu_keys(p);
-    all.extend(bindings(p));
+    all.extend(all_bindings(p, cx));
     let bindings = all.into_iter().map(|b| {
-        to_key_binding(&b, p == Platform::Windows, mapper.as_ref())
-            .expect("default keymap is valid")
+        to_key_binding(&b, p == Platform::Windows, mapper.as_ref()).expect("keymap is valid")
     });
     cx.bind_keys(bindings);
+}
+
+/// The app's bindings, then the plugins' commands' shortcuts.
+pub fn all_bindings(p: Platform, cx: &App) -> Vec<Binding> {
+    let mut all = bindings(p);
+    all.extend(crate::plugin::commands(cx).into_iter().filter_map(|c| {
+        Some(Binding {
+            keys: c.keys?.replace("P-", &format!("{}-", p.primary())),
+            action: c.action,
+            context: None,
+        })
+    }));
+    all
 }
 
 /// gpui hands a key's name to the macOS menu as its key equivalent, and

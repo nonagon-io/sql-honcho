@@ -32,7 +32,7 @@ use gpui::{
 };
 
 pub use input::TextInput;
-pub use plugin::{Panel, Plugin};
+pub use plugin::{Command, Panel, Place, Plugin};
 use workspace::Workspace;
 
 /// A bare binary has no bundle to take an icon from, so the Dock would show
@@ -57,15 +57,16 @@ fn set_dock_icon() {
 pub fn run(paths: Vec<PathBuf>, plugins: Vec<Box<dyn Plugin>>) {
     Application::new().run(move |cx: &mut App| {
         theme::init_font(cx);
-        keymap::install(cx);
         connections::Connections::init(cx);
         plugin::install(plugins, cx);
+        // after the plugins, for their commands' shortcuts
+        keymap::install(cx);
         #[cfg(target_os = "macos")]
         set_dock_icon();
         if keymap::Platform::current() == keymap::Platform::Linux {
             cx.set_prompt_builder(prompt::build);
         }
-        cx.set_menus(commands::native_menus());
+        cx.set_menus(commands::native_menus(cx));
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit();
