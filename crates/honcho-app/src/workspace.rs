@@ -45,8 +45,17 @@ actions!(
         ManageConnections,
         OpenProject,
         ShowCommandPalette,
+        /// Closes the dialog a plugin opened with [`Workspace::open_modal`].
+        CloseModal,
     ]
 );
+
+/// A plugin's view shown as a dialog over the window.
+struct Modal {
+    view: gpui::AnyView,
+    /// Where focus goes back to once it closes.
+    back: Option<FocusHandle>,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Sidebar {
@@ -93,6 +102,8 @@ pub struct Workspace {
     open_menu: Option<usize>,
     /// The palette, and what had focus before it opened.
     palette: Option<(Entity<CommandPalette>, Option<FocusHandle>)>,
+    modal: Option<Modal>,
+    toast: Option<(SharedString, Task<()>)>,
 }
 
 impl Workspace {
@@ -131,6 +142,8 @@ impl Workspace {
             },
             open_menu: None,
             palette: None,
+            modal: None,
+            toast: None,
         };
         this.subscribe_browser(window, cx);
         if !this.menus.is_empty() {
@@ -1469,6 +1482,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ShowCommandPalette, window, cx| {
                 this.toggle_palette(window, cx)
             }))
+            .on_action(cx.listener(|this, _: &CloseModal, window, cx| this.close_modal(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(Some(1.), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(Some(-1.), cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(None, cx)))
@@ -1585,6 +1599,8 @@ impl Render for Workspace {
             .children(self.workspace_form.clone())
             .children(self.diff.clone())
             .children(self.palette.as_ref().map(|(p, _)| p.clone()))
+            .children(self.render_toast())
+            .children(self.modal.as_ref().map(|m| self.render_modal(m, cx)))
     }
 }
 
@@ -1693,6 +1709,138 @@ impl Workspace {
         if self.open_menu.take().is_some() {
             cx.notify();
         }
+    }
+
+    /// Runs `f` on the workspace in the window the user is working in, for
+    /// a plugin's action handlers, which only get the app. It runs once the
+    /// current event is handled, since the window can't be updated while
+    /// it's dispatching the action.
+    pub fn with_active(
+        cx: &mut App,
+        f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
+    ) {
+        cx.defer(move |cx| {
+            let ws = cx
+                .active_window()
+                .and_then(|w| w.downcast::<Workspace>())
+                .or_else(|| cx.windows().iter().find_map(|w| w.downcast::<Workspace>()));
+            if let Some(ws) = ws {
+                ws.update(cx, f).ok();
+            }
+        });
+    }
+
+    /// Shows `view` as a dialog, replacing any the plugin had open. Escape
+    /// or a [`CloseModal`] dispatched from inside it closes it.
+    pub fn open_modal<V: Render + Focusable>(
+        &mut self,
+        view: Entity<V>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_menu(cx);
+        let back = match self.modal.take() {
+            Some(m) => m.back,
+            None => window.focused(cx),
+        };
+        window.focus(&view.focus_handle(cx));
+        self.modal = Some(Modal {
+            view: view.into(),
+            back,
+        });
+        cx.notify();
+    }
+
+    pub fn close_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(m) = self.modal.take() else {
+            return;
+        };
+        let back = m
+            .back
+            .unwrap_or_else(|| self.active_editor().focus_handle(cx));
+        window.focus(&back);
+        cx.notify();
+    }
+
+    pub fn has_modal(&self) -> bool {
+        self.modal.is_some()
+    }
+
+    /// A short note at the bottom of the window that goes away by itself.
+    pub fn toast(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let clear = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(4))
+                .await;
+            this.update(cx, |this, cx| {
+                this.toast = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.toast = Some((text.into(), clear));
+        cx.notify();
+    }
+
+    pub fn shown_toast(&self) -> Option<&str> {
+        self.toast.as_ref().map(|(t, _)| t.as_ref())
+    }
+
+    fn render_modal(&self, m: &Modal, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .absolute()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::black().opacity(0.4))
+            .occlude()
+            .child(
+                div()
+                    .key_context("PluginModal")
+                    .occlude()
+                    .p_4()
+                    .bg(Theme::panel())
+                    .border_1()
+                    .border_color(Theme::border())
+                    .rounded_lg()
+                    .shadow_lg()
+                    .text_color(Theme::text())
+                    .font_family(theme::font_family(cx))
+                    .text_size(px(12.))
+                    .on_action(
+                        cx.listener(|this, _: &crate::editor_view::Cancel, window, cx| {
+                            this.close_modal(window, cx)
+                        }),
+                    )
+                    .child(m.view.clone()),
+            )
+    }
+
+    fn render_toast(&self) -> Option<impl IntoElement> {
+        let (text, _) = self.toast.as_ref()?;
+        Some(
+            div()
+                .absolute()
+                .bottom(px(34.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .id("toast")
+                        .px_3()
+                        .py_1p5()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(Theme::border())
+                        .bg(Theme::panel())
+                        .text_color(Theme::text())
+                        .shadow_lg()
+                        .child(text.clone()),
+                ),
+        )
     }
 
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
