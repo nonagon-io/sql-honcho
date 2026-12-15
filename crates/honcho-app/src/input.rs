@@ -42,6 +42,12 @@ impl TextInput {
         self.view.update(cx, |v, cx| v.set_text(text, cx));
     }
 
+    /// Replaces the text with the cursor at the end, as if it had been
+    /// typed: for splitting up what was pasted.
+    pub fn replace(&self, text: &str, cx: &mut App) {
+        self.view.update(cx, |v, cx| v.replace_text(text, cx));
+    }
+
     /// Shows dots instead of the text.
     pub fn set_masked(&self, masked: bool, cx: &mut App) {
         self.view.update(cx, |v, cx| {
