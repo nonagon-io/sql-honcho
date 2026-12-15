@@ -631,6 +631,45 @@ fn new_tabs_open_where_the_current_tab_or_the_browser_is(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_plugins_tab_on_a_saved_connection_stays_out_of_the_way(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx, vec![]);
+    let saved = honcho_config::SavedConnection::new("fake db", DriverKind::Fake);
+    cx.update(|_, cx| cx.global_mut::<Connections>().store.upsert(saved.clone()));
+    let q = ws.update_in(cx, |ws, window, cx| {
+        ws.open_query_tab("request".into(), "select 1".into(), saved, None, window, cx)
+    });
+    wait_until(cx, |cx| q.read_with(cx, |q, _| q.connection.is_some()));
+    let b = ws.read_with(cx, |ws, _| ws.browser().clone());
+    assert_eq!(b.read_with(cx, |b, cx| b.selected_target(cx)), None);
+    press(cx, "P-n");
+    assert_eq!(ws.read_with(cx, |ws, _| ws.tab_count()), 3);
+    assert_eq!(tab_target(&ws, cx), None);
+}
+
+#[gpui::test]
+fn new_tabs_and_launch_leave_out_what_the_workspace_hides(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx, vec![]);
+    connect_fake(&ws, cx, None);
+    let acme = cx.update(|_, cx| {
+        let state = cx.global_mut::<Connections>();
+        let w = honcho_config::SavedWorkspace::new("Acme");
+        state.workspaces.upsert(w.clone());
+        w.id
+    });
+    ws.update_in(cx, |ws, window, cx| {
+        ws.switch_workspace(Some(&acme), window, cx)
+    });
+
+    // the last connection used isn't in Acme, so launch leaves the tab be
+    ws.update(cx, |ws, cx| ws.reconnect_tabs(cx));
+    cx.run_until_parked();
+    let q = query_tab(&ws, cx);
+    assert!(q.read_with(cx, |q, _| q.connection.is_none()));
+    press(cx, "P-n");
+    assert_eq!(tab_target(&ws, cx), None);
+}
+
+#[gpui::test]
 fn run_without_a_connection_uses_the_open_one(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx, vec![]);
     connect_fake(&ws, cx, None);
