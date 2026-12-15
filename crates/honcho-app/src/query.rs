@@ -6,9 +6,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    actions, anchored, canvas, deferred, div, point, prelude::*, px, App, Context, CursorStyle,
-    Entity, EventEmitter, FocusHandle, Focusable, MouseButton, PathBuilder, Pixels, PromptLevel,
-    SharedString, Subscription, Task, Window,
+    actions, anchored, canvas, deferred, div, point, prelude::*, px, AnyView, App, Context,
+    CursorStyle, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, PathBuilder, Pixels,
+    PromptLevel, SharedString, Subscription, Task, Window,
 };
 use honcho_config::{ColorTag, SavedConnection};
 use honcho_core::{complete, Editor};
@@ -256,10 +256,22 @@ pub struct QueryTab {
     applying: bool,
     /// The menu under the Explain button is open.
     explain_menu: bool,
+    /// A plugin's views above the toolbar, over the results and below them.
+    header: Option<AnyView>,
+    banner: Option<AnyView>,
+    footer: Option<AnyView>,
     _subs: Vec<Subscription>,
 }
 
 impl EventEmitter<TabEvent> for QueryTab {}
+
+/// A run or explain in the tab ended, for plugins watching it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunFinished {
+    pub ok: bool,
+}
+
+impl EventEmitter<RunFinished> for QueryTab {}
 
 impl QueryTab {
     pub fn new(editor: Entity<EditorView>, cx: &mut Context<Self>) -> Self {
@@ -301,8 +313,69 @@ impl QueryTab {
             origin: None,
             applying: false,
             explain_menu: false,
+            header: None,
+            banner: None,
+            footer: None,
             _subs: subs,
         }
+    }
+
+    /// A plugin's view above the toolbar, such as who asked for this query.
+    pub fn set_header(&mut self, view: Option<AnyView>, cx: &mut Context<Self>) {
+        self.header = view;
+        cx.notify();
+    }
+
+    /// A plugin's view between the editor and the results, for a warning.
+    pub fn set_banner(&mut self, view: Option<AnyView>, cx: &mut Context<Self>) {
+        self.banner = view;
+        cx.notify();
+    }
+
+    /// A plugin's view at the bottom of the tab, under the results.
+    pub fn set_footer(&mut self, view: Option<AnyView>, cx: &mut Context<Self>) {
+        self.footer = view;
+        cx.notify();
+    }
+
+    /// Runs the whole tab, as Run All does, asking first about changes.
+    pub fn run_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_action(true, window, cx);
+    }
+
+    /// The tab's text.
+    pub fn text(&self, cx: &App) -> String {
+        self.editor.read(cx).editor.text()
+    }
+
+    /// What the last run showed, rows and messages, as `collect` would
+    /// have read them.
+    pub fn collected(&self, cx: &App) -> Option<Collected> {
+        let out = self.output.as_ref()?;
+        Some(Collected {
+            results: out
+                .sets
+                .iter()
+                .map(|g| {
+                    let g = g.read(cx);
+                    honcho_db::ResultSet {
+                        columns: g.columns.clone(),
+                        rows: g.rows.clone(),
+                    }
+                })
+                .collect(),
+            messages: out
+                .messages
+                .iter()
+                .map(|m| honcho_db::Message {
+                    level: m.level,
+                    text: m.text.clone(),
+                    code: None,
+                })
+                .collect(),
+            truncated: false,
+            stats: None,
+        })
     }
 
     pub fn is_running(&self) -> bool {
@@ -955,6 +1028,7 @@ impl QueryTab {
                 if std::mem::take(&mut self.applying) {
                     self.applied(cx);
                 }
+                cx.emit(RunFinished { ok: true });
             }
             QueryEvent::Finished(Err(e)) => {
                 if std::mem::take(&mut self.applying) {
@@ -980,6 +1054,7 @@ impl QueryTab {
                         self.reconnect_then(After::CutOff, cx);
                     }
                 }
+                cx.emit(RunFinished { ok: false });
             }
         }
     }
@@ -2369,6 +2444,7 @@ impl Render for QueryTab {
                 this.explain_action(true, window, cx)
             }))
             .on_action(cx.listener(|this, _: &CancelQuery, _, cx| this.cancel(cx)))
+            .children(self.header.clone())
             .child(self.render_toolbar(cx))
             .child(
                 div()
@@ -2377,7 +2453,9 @@ impl Render for QueryTab {
                     .relative()
                     .child(self.editor.clone()),
             )
+            .children(self.banner.clone())
             .children(self.render_output(cx))
+            .children(self.footer.clone())
             .children(self.render_databases(cx))
             .children(self.render_connections(cx))
     }

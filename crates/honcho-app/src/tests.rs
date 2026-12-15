@@ -3036,3 +3036,77 @@ fn a_plugins_drawer_opens_over_the_editor(cx: &mut TestAppContext) {
     ws.update(cx, |ws, cx| ws.toggle_drawer(panel.clone(), cx));
     assert!(!shown(cx));
 }
+
+struct Slot(&'static str);
+
+impl gpui::Render for Slot {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement, ParentElement};
+        let id = self.0;
+        gpui::div().debug_selector(move || id.into()).child(id)
+    }
+}
+
+#[gpui::test]
+fn a_plugin_opens_a_query_tab_and_hears_when_it_ran(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx, vec![]);
+    let saved = honcho_config::SavedConnection::new("fake db", DriverKind::Fake);
+    let q = ws.update_in(cx, |ws, window, cx| {
+        ws.open_query_tab(
+            "tea · request".into(),
+            "rows 3".into(),
+            saved,
+            None,
+            window,
+            cx,
+        )
+    });
+    assert_eq!(ws.read_with(cx, |ws, _| ws.tab_count()), 2);
+    assert_eq!(
+        ws.read_with(cx, |ws, cx| ws.active_editor().read(cx).title()),
+        "tea · request"
+    );
+
+    q.update(cx, |q, cx| {
+        for (name, set) in [
+            (
+                "slot-header",
+                QueryTab::set_header as fn(&mut QueryTab, _, &mut _),
+            ),
+            ("slot-banner", QueryTab::set_banner),
+            ("slot-footer", QueryTab::set_footer),
+        ] {
+            let view = cx.new(|_| Slot(name));
+            set(q, Some(view.into()), cx);
+        }
+    });
+    cx.run_until_parked();
+    let y = |sel: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(sel).unwrap().top();
+    assert!(y("slot-header", cx) < y("slot-banner", cx));
+    assert!(y("slot-banner", cx) < y("slot-footer", cx));
+
+    let finished = std::rc::Rc::new(std::cell::Cell::new(None));
+    let heard = finished.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&q, move |_, e: &crate::RunFinished, _| {
+            heard.set(Some(e.ok))
+        })
+        .detach()
+    });
+    wait_until(cx, |cx| q.read_with(cx, |q, _| q.connection.is_some()));
+    q.update_in(cx, |q, window, cx| q.run_all(window, cx));
+    wait_until(cx, |_| finished.get().is_some());
+    assert_eq!(finished.get(), Some(true));
+    let rows = q.read_with(cx, |q, cx| q.collected(cx).unwrap().results[0].rows.len());
+    assert_eq!(rows, 3);
+
+    // edited, but it closes without asking to save
+    cx.simulate_input("x");
+    ws.update_in(cx, |ws, window, cx| ws.close_query_tab(&q, window, cx));
+    assert_eq!(ws.read_with(cx, |ws, _| ws.tab_count()), 1);
+    assert!(!ws.update_in(cx, |ws, window, cx| ws.show_query_tab(&q, window, cx)));
+}
