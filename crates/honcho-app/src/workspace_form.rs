@@ -72,12 +72,14 @@ impl WorkspaceForm {
             cx.notify();
             return;
         }
+        let plugins = connections::from_sources(cx);
         let state = cx.global_mut::<Connections>();
         // in the saved order, so the browser lists them the same way
         let connections = state
             .store
             .connections()
             .iter()
+            .chain(plugins.iter().map(|(_, c)| c))
             .filter(|c| self.chosen.contains(&c.id))
             .map(|c| c.id.clone())
             .collect();
@@ -149,7 +151,19 @@ fn tick(on: bool) -> gpui::Div {
 impl Render for WorkspaceForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.name.focus_handle(cx).is_focused(window);
-        let saved = cx.global::<Connections>().store.connections().to_vec();
+        let mut saved: Vec<(Option<String>, _)> = cx
+            .global::<Connections>()
+            .store
+            .connections()
+            .iter()
+            .map(|c| (None, c.clone()))
+            .collect();
+        saved.extend(
+            connections::from_sources(cx)
+                .into_iter()
+                .map(|(group, c)| (Some(group), c)),
+        );
+        let none_saved = saved.is_empty();
         let label = |text: &'static str| {
             div()
                 .w(px(84.))
@@ -190,10 +204,20 @@ impl Render for WorkspaceForm {
                     }))
             });
 
-        let rows = saved.into_iter().map(|c| {
+        let mut last_group = None;
+        let rows = saved.into_iter().flat_map(|(group, c)| {
+            let heading = (group.is_some() && group != last_group).then(|| {
+                div()
+                    .px_2()
+                    .pt_1()
+                    .text_color(Theme::muted())
+                    .child(group.clone().unwrap_or_default())
+                    .into_any_element()
+            });
+            last_group = group;
             let on = self.chosen.contains(&c.id);
             let id = c.id.clone();
-            div()
+            let row = div()
                 .id(SharedString::from(format!("ws-conn-{}", c.id)))
                 .flex()
                 .items_center()
@@ -210,7 +234,8 @@ impl Render for WorkspaceForm {
                         .whitespace_nowrap()
                         .child(c.name.clone()),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, cx)));
+            heading.into_iter().chain([row.into_any_element()])
         });
 
         let form =
@@ -295,17 +320,14 @@ impl Render for WorkspaceForm {
                             .border_1()
                             .border_color(Theme::border())
                             .children(rows)
-                            .when(
-                                cx.global::<Connections>().store.connections().is_empty(),
-                                |d| {
-                                    d.child(
-                                        div()
-                                            .px_2()
-                                            .text_color(Theme::muted())
-                                            .child("No saved connections yet."),
-                                    )
-                                },
-                            ),
+                            .when(none_saved, |d| {
+                                d.child(
+                                    div()
+                                        .px_2()
+                                        .text_color(Theme::muted())
+                                        .child("No saved connections yet."),
+                                )
+                            }),
                     ),
                 )
                 .children(

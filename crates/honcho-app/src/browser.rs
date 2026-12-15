@@ -1925,13 +1925,15 @@ impl Render for ObjectBrowser {
 impl ObjectBrowser {
     /// Picks up connections added, renamed or deleted in the dialog.
     pub fn connections_changed(&mut self, cx: &mut Context<Self>) {
-        let ids: HashSet<String> = cx
+        let mut ids: HashSet<String> = cx
             .global::<Connections>()
             .store
             .connections()
             .iter()
             .map(|c| c.id.clone())
             .collect();
+        // a plugin's connections stay in workspaces too
+        ids.extend(connections::from_sources(cx).into_iter().map(|(_, c)| c.id));
         let gone: Vec<String> = self
             .conns
             .keys()

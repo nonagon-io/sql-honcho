@@ -3055,6 +3055,7 @@ impl gpui::Render for Slot {
 fn a_plugin_opens_a_query_tab_and_hears_when_it_ran(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx, vec![]);
     let saved = honcho_config::SavedConnection::new("fake db", DriverKind::Fake);
+    let saved_id = saved.id.clone();
     let q = ws.update_in(cx, |ws, window, cx| {
         ws.open_query_tab(
             "tea · request".into(),
@@ -3098,6 +3099,18 @@ fn a_plugin_opens_a_query_tab_and_hears_when_it_ran(cx: &mut TestAppContext) {
         .detach()
     });
     wait_until(cx, |cx| q.read_with(cx, |q, _| q.connection.is_some()));
+    let tabs = cx.update(|_, cx| {
+        let path = cx
+            .global::<Connections>()
+            .store
+            .path()
+            .with_file_name("tabs.json");
+        std::fs::read_to_string(path).unwrap_or_default()
+    });
+    assert!(
+        !tabs.contains(&saved_id),
+        "a plugin's tab isn't what opens next time"
+    );
     q.update_in(cx, |q, window, cx| q.run_all(window, cx));
     wait_until(cx, |_| finished.get().is_some());
     assert_eq!(finished.get(), Some(true));
@@ -3215,4 +3228,32 @@ fn a_plugins_connections_are_offered_and_open_through_it(cx: &mut TestAppContext
     ws.update(cx, |ws, cx| ws.reconnect_tabs(cx));
     wait_until(cx, |cx| name(cx).is_some());
     assert_eq!(opened.get(), 2);
+
+    // in a workspace it's offered only once it's been added there
+    let acme = cx.update(|_, cx| {
+        let state = cx.global_mut::<Connections>();
+        let w = honcho_config::SavedWorkspace::new("Acme");
+        state.workspaces.upsert(w.clone());
+        w.id
+    });
+    ws.update_in(cx, |ws, window, cx| {
+        ws.switch_workspace(Some(&acme), window, cx)
+    });
+    assert_eq!(
+        pick(cx),
+        Some(vec!["Connection from teammate…".to_string()])
+    );
+    press(cx, "escape");
+    cx.update(|_, cx| crate::connections::join_workspace("teammate:alice:shop", cx))
+        .unwrap();
+    // and the browser's tidying of deleted connections leaves it there
+    let browser = ws.read_with(cx, |ws, _| ws.browser().clone());
+    browser.update(cx, |b, cx| b.connections_changed(cx));
+    assert_eq!(
+        pick(cx),
+        Some(vec![
+            "shop · alice".to_string(),
+            "Connection from teammate…".to_string()
+        ])
+    );
 }

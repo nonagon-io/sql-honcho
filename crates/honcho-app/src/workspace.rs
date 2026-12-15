@@ -795,8 +795,12 @@ impl Workspace {
                 TabEvent::Connected { conn_id, database } => {
                     this.browser
                         .update(cx, |b, cx| b.reveal(conn_id, database.as_deref(), cx));
-                    let path = q.read(cx).editor.read(cx).path.clone();
-                    remember_tab(path.as_deref(), conn_id, database.as_deref(), cx);
+                    let editor = q.read(cx).editor.read(cx);
+                    // a plugin's throwaway tab isn't where the user works
+                    if !editor.disposable {
+                        let path = editor.path.clone();
+                        remember_tab(path.as_deref(), conn_id, database.as_deref(), cx);
+                    }
                 }
                 TabEvent::PickConnection => this.pick_connection(window, cx),
             },
@@ -1059,7 +1063,13 @@ impl Workspace {
             .collect();
         for source in connections::sources(cx) {
             let group = Some(SharedString::from(source.title().to_string()));
-            for saved in source.connections(cx) {
+            let spaces = &cx.global::<connections::Connections>().workspaces;
+            let shown: Vec<_> = source
+                .connections(cx)
+                .into_iter()
+                .filter(|c| spaces.shows(&c.id))
+                .collect();
+            for saved in shown {
                 list.push(Choice {
                     group: group.clone(),
                     pick: Pick::Connection(saved, None),

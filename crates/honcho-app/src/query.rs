@@ -1544,7 +1544,16 @@ impl QueryTab {
             }
         }));
 
-        let database = self.connection.as_ref().map(|_| {
+        // a plugin's connection without databases has nothing to pick
+        let database = self.connection.as_ref().filter(|c| {
+            self.database.is_some()
+                || cx
+                    .global::<connections::Connections>()
+                    .store
+                    .get(&c.saved.id)
+                    .is_some()
+        });
+        let database = database.map(|_| {
             chip("tab-database")
                 .text_color(Theme::muted())
                 .child(
