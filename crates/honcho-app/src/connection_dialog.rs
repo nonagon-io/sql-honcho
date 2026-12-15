@@ -484,7 +484,7 @@ impl ConnectionDialog {
                     let state = cx.global_mut::<Connections>();
                     state.store.upsert(saved.clone());
                     state.store.save().map_err(|e| e.to_string())?;
-                    join_workspace(&saved.id, cx)
+                    connections::join_workspace(&saved.id, cx)
                 });
                 match result {
                     Ok(()) => {
@@ -543,7 +543,7 @@ impl ConnectionDialog {
         let (Some(original), Some(copy)) = (original, copy) else {
             return;
         };
-        let saved = saved.and_then(|()| join_workspace(&copy.id, cx));
+        let saved = saved.and_then(|()| connections::join_workspace(&copy.id, cx));
         self.load(copy.clone(), false, window, cx);
         if let Err(e) = saved {
             self.set_status(e, true);
@@ -1421,16 +1421,6 @@ impl Render for ConnectionDialog {
             .occlude()
             .child(dialog)
     }
-}
-
-/// A connection made inside a workspace belongs to it.
-fn join_workspace(id: &str, cx: &mut App) -> Result<(), String> {
-    let state = cx.global_mut::<Connections>();
-    if state.workspaces.shows(id) {
-        return Ok(());
-    }
-    state.workspaces.add_to_active(id);
-    state.save_workspaces()
 }
 
 pub fn color_dot(tag: Option<ColorTag>) -> gpui::Div {

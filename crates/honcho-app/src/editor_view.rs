@@ -1240,7 +1240,8 @@ impl Element for EditorElement {
                 if s.start() > vis_end {
                     break;
                 }
-                if !s.is_empty() {
+                // a field that isn't being typed in shows no selection
+                if !s.is_empty() && (focused || !single) {
                     let l0 = ed.line_of(s.start()).max(first);
                     let l1 = ed.line_of(s.end()).min(last.saturating_sub(1));
                     for l in l0..=l1 {

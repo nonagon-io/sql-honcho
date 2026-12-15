@@ -165,6 +165,29 @@ fn source_of(id: &str, cx: &App) -> Option<(Rc<dyn ConnectionSource>, SavedConne
     })
 }
 
+/// A connection made or picked inside a workspace belongs to it.
+pub fn join_workspace(id: &str, cx: &mut App) -> Result<(), String> {
+    let state = cx.global_mut::<Connections>();
+    if state.workspaces.shows(id) {
+        return Ok(());
+    }
+    state.workspaces.add_to_active(id);
+    state.save_workspaces()
+}
+
+/// Every plugin's connections, each with its group's title.
+pub fn from_sources(cx: &App) -> Vec<(String, SavedConnection)> {
+    sources(cx)
+        .iter()
+        .flat_map(|s| {
+            let title = s.title().to_string();
+            s.connections(cx)
+                .into_iter()
+                .map(move |c| (title.clone(), c))
+        })
+        .collect()
+}
+
 /// A saved connection, or one a plugin has, by id.
 pub fn find(id: &str, cx: &App) -> Option<SavedConnection> {
     cx.global::<Connections>()
