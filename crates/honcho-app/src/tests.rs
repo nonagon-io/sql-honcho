@@ -2808,6 +2808,11 @@ fn a_plugins_text_input_edits_and_takes_its_own_keys(cx: &mut TestAppContext) {
     form.read_with(cx, |f, cx| {
         assert_eq!(f.input.text(cx), "x", "set_text selects")
     });
+
+    // replace leaves the cursor after the text, as typing would
+    form.update(cx, |f, cx| f.input.replace("100.64.0.1", cx));
+    cx.simulate_input("5");
+    form.read_with(cx, |f, cx| assert_eq!(f.input.text(cx), "100.64.0.15"));
 }
 
 #[gpui::test]
@@ -3074,6 +3079,21 @@ fn a_plugins_drawer_opens_over_the_editor(cx: &mut TestAppContext) {
     ws.update(cx, |ws, cx| ws.toggle_drawer(panel.clone(), cx));
     ws.update(cx, |ws, cx| ws.toggle_drawer(panel.clone(), cx));
     assert!(!shown(cx));
+
+    // a click outside it closes it, and lands where it was aimed
+    ws.update(cx, |ws, cx| ws.toggle_drawer(panel.clone(), cx));
+    cx.run_until_parked();
+    let drawer = cx.debug_bounds("drawer").expect("drawer");
+    let editor = gpui::point(drawer.left() - gpui::px(40.), drawer.center().y);
+    cx.simulate_mouse_down(editor, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert!(!shown(cx));
+    // a press on the toolbar, where its own button is, leaves it to the
+    // button
+    ws.update(cx, |ws, cx| ws.toggle_drawer(panel.clone(), cx));
+    cx.run_until_parked();
+    let bell = cx.debug_bounds("bell").expect("bell").center();
+    cx.simulate_mouse_down(bell, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert!(shown(cx));
 }
 
 struct Slot(&'static str);

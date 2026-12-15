@@ -110,6 +110,9 @@ pub struct Workspace {
     /// A plugin's panel over the right side, and how many times one has
     /// opened, so each opening slides in.
     drawer: Option<(gpui::AnyView, usize)>,
+    /// A press on the toolbar, where the drawer's own button is, which
+    /// toggles the drawer itself.
+    pressed_tools: bool,
     drawers_opened: usize,
     center: Entity<crate::notifications::Center>,
     notifications_open: bool,
@@ -155,6 +158,7 @@ impl Workspace {
             toast: None,
             tools: Vec::new(),
             drawer: None,
+            pressed_tools: false,
             drawers_opened: 0,
             center: crate::notifications::center(cx),
             notifications_open: false,
@@ -1532,6 +1536,10 @@ impl Workspace {
             .gap_1()
             .px_2()
             .h_full()
+            // seen before the drawer hears the press is outside it
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                this.pressed_tools = this.drawer.is_some();
+            }))
             .children(self.tools.iter().cloned())
             .child(bell)
     }
@@ -2170,6 +2178,13 @@ impl Workspace {
                         this.close_drawer(cx)
                     }),
                 )
+                // a click anywhere else closes it, like other slide-over
+                // panels, and still does what it was for
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    if !std::mem::take(&mut this.pressed_tools) && this.modal.is_none() {
+                        this.close_drawer(cx);
+                    }
+                }))
                 .child(view.clone())
                 .with_animation(
                     ("drawer-open", *opened),

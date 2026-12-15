@@ -272,6 +272,21 @@ impl EditorView {
         cx.notify();
     }
 
+    /// Replaces the text with the cursor after it, as if it had been typed.
+    pub fn replace_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = if self.single_line {
+            text.replace('\n', " ")
+        } else {
+            text.to_string()
+        };
+        if self.editor.text() != text {
+            self.editor.replace_all(&text);
+        }
+        self.editor.set_cursor(usize::MAX);
+        self.autoscroll = true;
+        cx.notify();
+    }
+
     pub fn request_autoscroll(&mut self, cx: &mut Context<Self>) {
         self.autoscroll = true;
         cx.notify();
