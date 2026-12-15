@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -77,6 +78,19 @@ impl DbRuntime {
             let _ = tx.send(result);
         });
         async move { rx.await.unwrap_or_else(|_| Err(stopped())) }
+    }
+
+    /// A session on a connection made elsewhere, such as one a plugin
+    /// carries over its own channel, with `tag` for it to find again.
+    pub fn session(
+        &self,
+        conn: Box<dyn Connection>,
+        tag: Option<Arc<dyn Any + Send + Sync>>,
+    ) -> Session {
+        Session {
+            tag,
+            ..Session::spawn(self.handle(), conn, None, false, SessionOptions::default())
+        }
     }
 }
 
@@ -167,6 +181,7 @@ enum Command {
 pub struct Session {
     tx: mpsc::UnboundedSender<Command>,
     capabilities: Capabilities,
+    tag: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 impl Session {
@@ -185,7 +200,17 @@ impl Session {
             // the tunnel outlives every query, cancels included
             drop(tunnel);
         });
-        Self { tx, capabilities }
+        Self {
+            tx,
+            capabilities,
+            tag: None,
+        }
+    }
+
+    /// Whatever the maker of the connection attached, for finding its own
+    /// state again from a tab's session.
+    pub fn tag(&self) -> Option<&Arc<dyn Any + Send + Sync>> {
+        self.tag.as_ref()
     }
 
     pub fn capabilities(&self) -> Capabilities {

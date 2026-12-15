@@ -1,6 +1,6 @@
 //! A one-line text field for plugins, the same one the app's dialogs use.
 
-use gpui::{div, prelude::*, px, App, Div, Entity, Focusable, Window};
+use gpui::{div, prelude::*, px, App, Context, Div, Entity, Focusable, Subscription, Window};
 
 use crate::editor_view::EditorView;
 use crate::theme::Theme;
@@ -22,6 +22,19 @@ impl TextInput {
 
     pub fn text(&self, cx: &App) -> String {
         self.view.read(cx).text()
+    }
+
+    /// Calls `f` with the text after each change (and on some redraws that
+    /// change nothing).
+    pub fn observe<V: 'static>(
+        &self,
+        cx: &mut Context<V>,
+        f: impl Fn(&mut V, String, &mut Context<V>) + 'static,
+    ) -> Subscription {
+        cx.observe(&self.view, move |this, view, cx| {
+            let text = view.read(cx).text();
+            f(this, text, cx)
+        })
     }
 
     /// Replaces the text and selects it.
