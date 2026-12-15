@@ -793,13 +793,14 @@ impl Workspace {
                 }
                 TabEvent::OpenScript(text) => this.new_tab(text.clone(), None, window, cx),
                 TabEvent::Connected { conn_id, database } => {
-                    this.browser
-                        .update(cx, |b, cx| b.reveal(conn_id, database.as_deref(), cx));
                     let editor = q.read(cx).editor.read(cx);
-                    // a plugin's throwaway tab isn't where the user works
+                    // a plugin's throwaway tab isn't where the user works, so
+                    // it neither moves the tree nor says where new tabs go
                     if !editor.disposable {
                         let path = editor.path.clone();
                         remember_tab(path.as_deref(), conn_id, database.as_deref(), cx);
+                        this.browser
+                            .update(cx, |b, cx| b.reveal(conn_id, database.as_deref(), cx));
                     }
                 }
                 TabEvent::PickConnection => this.pick_connection(window, cx),
@@ -1095,10 +1096,20 @@ impl Workspace {
     /// selected in the browser.
     fn new_file(&mut self, _: &NewFile, window: &mut Window, cx: &mut Context<Self>) {
         let q = self.active_query_tab().read(cx);
-        let target = match &q.connection {
-            Some(c) => Some((c.saved.clone(), q.database.clone())),
-            None => self.browser.read(cx).selected_target(cx),
-        };
+        let shown = |id: &str| cx.global::<connections::Connections>().workspaces.shows(id);
+        // not from a plugin's throwaway tab, and nothing the workspace hides;
+        // the tree can still hold the last workspace's selection
+        let target = q
+            .connection
+            .as_ref()
+            .filter(|c| !q.editor.read(cx).disposable && shown(&c.saved.id))
+            .map(|c| (c.saved.clone(), q.database.clone()))
+            .or_else(|| {
+                self.browser
+                    .read(cx)
+                    .selected_target(cx)
+                    .filter(|(saved, _)| shown(&saved.id))
+            });
         self.new_tab(String::new(), None, window, cx);
         if let Some((saved, database)) = target {
             self.active_query_tab()
@@ -2643,7 +2654,8 @@ impl Workspace {
 impl Workspace {
     /// Puts the tabs open at launch back on what they were connected to:
     /// a file on what it last ran against, other tabs on the last
-    /// connection used. Each gets its own session.
+    /// connection used, unless the workspace doesn't have it. Each gets its
+    /// own session.
     pub(crate) fn reconnect_tabs(&mut self, cx: &mut Context<Self>) {
         let state = tab_state(cx);
         for q in self.query_tabs.values() {
@@ -2657,6 +2669,10 @@ impl Workspace {
             let database = remembered["database"].as_str().map(str::to_string);
             // a plugin's connection opens through the plugin, not a driver
             let saved = connections::find(id, cx);
+            let hidden = !cx.global::<connections::Connections>().workspaces.shows(id);
+            if hidden {
+                continue;
+            }
             if let Some(saved) = saved.filter(|s| {
                 connections::driver(s.driver).is_some()
                     || cx
