@@ -2968,6 +2968,22 @@ fn plugins_open_dialogs_and_toasts(cx: &mut TestAppContext) {
     cx.simulate_click(at, gpui::Modifiers::default());
     assert!(!ws.read_with(cx, |ws, _| ws.has_modal()));
 
+    // a click inside stays, one outside closes it
+    open_dialog(cx);
+    let done = cx.debug_bounds("key-done").expect("the button");
+    cx.simulate_mouse_down(
+        done.origin - gpui::point(gpui::px(0.), gpui::px(4.)),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    assert!(ws.read_with(cx, |ws, _| ws.has_modal()));
+    cx.simulate_mouse_down(
+        gpui::point(gpui::px(5.), gpui::px(5.)),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    assert!(!ws.read_with(cx, |ws, _| ws.has_modal()));
+
     ws.update(cx, |ws, cx| ws.toast("Pro is on", cx));
     assert_eq!(
         ws.read_with(cx, |ws, _| ws.shown_toast().map(String::from)),

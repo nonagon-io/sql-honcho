@@ -2251,6 +2251,9 @@ impl Workspace {
                             this.close_modal(window, cx)
                         }),
                     )
+                    .on_mouse_down_out(
+                        cx.listener(|this, _, window, cx| this.close_modal(window, cx)),
+                    )
                     .child(m.view.clone()),
             )
     }
