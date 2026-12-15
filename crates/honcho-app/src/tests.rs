@@ -967,7 +967,7 @@ fn switching_away_from_an_open_transaction_asks_first(cx: &mut TestAppContext) {
 
     pick_database(&ws, cx, "analytics");
     wait_until(cx, |cx| cx.has_pending_prompt());
-    cx.simulate_prompt_answer("Roll back and switch");
+    cx.simulate_prompt_answer("Roll Back and Switch");
     wait_for_target(&ws, cx, "analytics");
 
     // nothing open now, so nothing to ask

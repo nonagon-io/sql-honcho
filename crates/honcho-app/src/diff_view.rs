@@ -286,7 +286,7 @@ impl Render for DiffView {
                         .when(self.has_file, |d| {
                             let pane = pane.clone();
                             d.child(
-                                button("diff-open", "Open file", false).on_click(cx.listener(
+                                button("diff-open", "Open File", false).on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         pane.update(cx, |p, cx| p.open(ix, cx));
                                         this.close(cx);
@@ -296,7 +296,7 @@ impl Render for DiffView {
                         })
                         .when(self.has_server, |d| {
                             let pane = pane.clone();
-                            d.child(button("diff-pull", "Pull server version", false).on_click(
+                            d.child(button("diff-pull", "Pull Server Version", false).on_click(
                                 cx.listener(move |this, _, _, cx| {
                                     pane.update(cx, |p, cx| p.pull(vec![ix], cx));
                                     this.close(cx);
@@ -305,7 +305,7 @@ impl Render for DiffView {
                         })
                         .when(self.has_file, |d| {
                             let pane = pane.clone();
-                            d.child(button("diff-apply", "Apply file…", true).on_click(
+                            d.child(button("diff-apply", "Apply File…", true).on_click(
                                 cx.listener(move |this, _, window, cx| {
                                     pane.update(cx, |p, cx| p.apply_one(ix, window, cx));
                                     this.close(cx);

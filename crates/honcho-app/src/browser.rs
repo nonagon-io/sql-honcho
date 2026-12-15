@@ -177,7 +177,7 @@ fn group_name(kind: ObjectKind) -> &'static str {
     match kind {
         ObjectKind::Table => "Tables",
         ObjectKind::View => "Views",
-        ObjectKind::MaterializedView => "Materialized views",
+        ObjectKind::MaterializedView => "Materialized Views",
         ObjectKind::Procedure => "Procedures",
         ObjectKind::Function => "Functions",
         ObjectKind::Trigger => "Triggers",
@@ -1622,37 +1622,37 @@ fn menu_for(item: &Item) -> Vec<(&'static str, MenuAction)> {
     use MenuAction::*;
     match item {
         Item::Connection(_) => vec![
-            ("New query tab", NewQuery),
-            ("Connect current tab to this", UseHere),
-            ("Save to project folder…", SaveProject),
+            ("New Query Tab", NewQuery),
+            ("Connect Current Tab to This", UseHere),
+            ("Save to Project Folder…", SaveProject),
             ("Refresh", Refresh),
         ],
         Item::Database(_) => vec![
-            ("New query tab", NewQuery),
-            ("Connect current tab to this", UseHere),
-            ("Save to project folder…", SaveProject),
+            ("New Query Tab", NewQuery),
+            ("Connect Current Tab to This", UseHere),
+            ("Save to Project Folder…", SaveProject),
             ("Refresh", Refresh),
         ],
         Item::Object(o) if matches!(o.kind, ObjectKind::Table | ObjectKind::View) => vec![
-            ("Select top 1000", SelectTop),
-            ("Open definition", Definition),
-            ("Copy name", CopyName),
-            ("SELECT template", Template(self::Template::Select)),
-            ("INSERT template", Template(self::Template::Insert)),
-            ("UPDATE template", Template(self::Template::Update)),
+            ("Select Top 1000", SelectTop),
+            ("Open Definition", Definition),
+            ("Copy Name", CopyName),
+            ("SELECT Template", Template(self::Template::Select)),
+            ("INSERT Template", Template(self::Template::Insert)),
+            ("UPDATE Template", Template(self::Template::Update)),
             ("Refresh", Refresh),
         ],
         Item::Object(o) if o.kind.is_routine() => vec![
-            ("Open definition", Definition),
+            ("Open Definition", Definition),
             ("Run…", Run),
-            ("Copy name", CopyName),
+            ("Copy Name", CopyName),
         ],
         Item::Schema(..) => vec![
-            ("Save to project folder…", SaveProject),
+            ("Save to Project Folder…", SaveProject),
             ("Refresh", Refresh),
         ],
-        Item::Object(_) => vec![("Open definition", Definition), ("Copy name", CopyName)],
-        Item::Column(_) | Item::Index(_) => vec![("Copy name", CopyName)],
+        Item::Object(_) => vec![("Open Definition", Definition), ("Copy Name", CopyName)],
+        Item::Column(_) | Item::Index(_) => vec![("Copy Name", CopyName)],
         _ => vec![("Refresh", Refresh)],
     }
 }

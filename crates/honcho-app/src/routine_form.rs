@@ -252,7 +252,7 @@ impl Render for RoutineForm {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(FormEvent::Closed))),
                     )
                     .child(
-                        button("form-run", "Run in a new tab", true)
+                        button("form-run", "Run in a New Tab", true)
                             .on_click(cx.listener(|this, _, _, cx| this.run(cx))),
                     ),
             );
