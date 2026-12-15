@@ -1048,8 +1048,11 @@ impl Workspace {
     fn pick_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let browser = self.browser.read(cx);
         let selected = browser.selected_target(cx);
-        let mut list: Vec<Choice> = browser
-            .open_connections(cx)
+        // everything the browser lists, in its order; one not open yet
+        // connects when picked
+        let mut list: Vec<Choice> = cx
+            .global::<connections::Connections>()
+            .visible()
             .into_iter()
             .map(|saved| {
                 let database = selected
@@ -1058,6 +1061,7 @@ impl Workspace {
                     .and_then(|(_, d)| d.clone());
                 Choice {
                     group: None,
+                    open: browser.is_open(&saved.id),
                     pick: Pick::Connection(saved, database),
                 }
             })
@@ -1074,12 +1078,14 @@ impl Workspace {
                 list.push(Choice {
                     group: group.clone(),
                     pick: Pick::Connection(saved, None),
+                    open: false,
                 });
             }
             if let Some((label, action)) = source.more() {
                 list.push(Choice {
                     group,
                     pick: Pick::Action(label.into(), action),
+                    open: false,
                 });
             }
         }
