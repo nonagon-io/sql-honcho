@@ -3143,7 +3143,8 @@ impl crate::connections::ConnectionSource for Teammates {
             let conn = honcho_db::fake::FakeDriver::default()
                 .connect(&config)
                 .await?;
-            Ok(runtime.session(conn))
+            let tag: std::sync::Arc<dyn std::any::Any + Send + Sync> = std::sync::Arc::new("alice");
+            Ok(runtime.session(conn, Some(tag)))
         })
     }
 
@@ -3188,6 +3189,11 @@ fn a_plugins_connections_are_offered_and_open_through_it(cx: &mut TestAppContext
     wait_until(cx, |cx| name(cx).is_some());
     assert_eq!(name(cx).as_deref(), Some("shop · alice"));
     assert_eq!(opened.get(), 1);
+    let tag = q.read_with(cx, |q, _| {
+        let tag = q.connection.as_ref().unwrap().session.tag().cloned();
+        tag.and_then(|t| t.downcast_ref::<&str>().copied())
+    });
+    assert_eq!(tag, Some("alice"));
 
     let editor = q.read_with(cx, |q, _| q.editor.clone());
     editor.update(cx, |e, cx| e.set_text("rows 2", cx));
