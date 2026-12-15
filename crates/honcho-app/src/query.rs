@@ -1792,7 +1792,12 @@ impl QueryTab {
                             d.mt_1().border_t_1().border_color(Theme::border())
                         })
                         .text_color(Theme::muted())
-                        .child(choice.group.clone().unwrap_or_else(|| "Connections".into()))
+                        .child(
+                            choice
+                                .group
+                                .clone()
+                                .unwrap_or_else(|| "Saved Connections".into()),
+                        )
                         .into_any_element()
                 });
                 let entry = match &choice.pick {
