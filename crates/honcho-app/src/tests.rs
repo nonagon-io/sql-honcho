@@ -864,7 +864,7 @@ fn the_dialog_opens_on_the_tabs_connection(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_connection_chip_offers_what_the_browser_has_open(cx: &mut TestAppContext) {
+fn the_connection_chip_offers_the_browsers_connections(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx, vec![]);
     let pick = |cx: &mut VisualTestContext| {
         let q = query_tab(&ws, cx);
@@ -872,7 +872,7 @@ fn the_connection_chip_offers_what_the_browser_has_open(cx: &mut TestAppContext)
         cx.run_until_parked();
         q.read_with(cx, |q, _| q.connection_names())
     };
-    // nothing open yet: straight to the dialog
+    // nothing saved yet: straight to the dialog
     assert_eq!(pick(cx), None);
     assert!(dialog(&ws, cx).is_some());
     press(cx, "escape");
@@ -896,6 +896,26 @@ fn the_connection_chip_offers_what_the_browser_has_open(cx: &mut TestAppContext)
     press(cx, "down");
     press(cx, "enter");
     assert!(dialog(&ws, cx).is_some());
+    press(cx, "escape");
+    wait_until(cx, |cx| dialog(&ws, cx).is_none());
+
+    // a saved connection that isn't open yet is offered too, and opens
+    let spare = honcho_config::SavedConnection::new("spare db", DriverKind::Fake);
+    let spare_id = spare.id.clone();
+    cx.update(|_, cx| cx.global_mut::<Connections>().store.upsert(spare));
+    let b = ws.read_with(cx, |ws, _| ws.browser().clone());
+    assert!(!b.read_with(cx, |b, _| b.is_open(&spare_id)));
+    let _dir2 = open_unconnected(&ws, cx);
+    assert_eq!(
+        pick(cx),
+        Some(vec!["fake db".to_string(), "spare db".to_string()])
+    );
+    press(cx, "down");
+    press(cx, "enter");
+    wait_until(cx, |cx| {
+        tab_target(&ws, cx).is_some_and(|(n, _)| n == "spare db")
+    });
+    wait_until(cx, |cx| b.read_with(cx, |b, _| b.is_open(&spare_id)));
 }
 
 #[gpui::test]

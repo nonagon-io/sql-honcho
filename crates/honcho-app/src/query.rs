@@ -206,9 +206,11 @@ struct Running {
 /// An entry in the Connect… list.
 #[derive(Clone)]
 pub struct Choice {
-    /// Its heading; none is the browser's open connections.
+    /// Its heading; none is the connections in the browser.
     pub group: Option<SharedString>,
     pub pick: Pick,
+    /// Has a session open in the browser; picking one that hasn't opens it.
+    pub open: bool,
 }
 
 // a short list, so the size of an entry doesn't matter
@@ -1794,7 +1796,7 @@ impl QueryTab {
                             choice
                                 .group
                                 .clone()
-                                .unwrap_or_else(|| "Open in the browser".into()),
+                                .unwrap_or_else(|| "Saved Connections".into()),
                         )
                         .into_any_element()
                 });
@@ -1811,6 +1813,15 @@ impl QueryTab {
                                     .clone()
                                     .map(|db| div().text_color(Theme::muted()).child(db)),
                             )
+                            .child(div().flex_1())
+                            .when(choice.open, |d| {
+                                d.child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(Theme::success())
+                                        .child("connected"),
+                                )
+                            })
                     }
                     Pick::Action(label, _) => {
                         row(SharedString::from(format!("conn-action-{ix}")), ix)
