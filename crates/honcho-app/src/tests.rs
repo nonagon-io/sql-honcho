@@ -3087,10 +3087,12 @@ fn a_plugins_drawer_opens_over_the_editor(cx: &mut TestAppContext) {
     let editor = gpui::point(drawer.left() - gpui::px(40.), drawer.center().y);
     cx.simulate_mouse_down(editor, gpui::MouseButton::Left, gpui::Modifiers::default());
     assert!(!shown(cx));
-    // its own button, pressed to close it, doesn't open it again on the way up
+    // a press on the toolbar, where its own button is, leaves it to the
+    // button
     ws.update(cx, |ws, cx| ws.toggle_drawer(panel.clone(), cx));
-    assert!(!shown(cx));
-    ws.update(cx, |ws, cx| ws.toggle_drawer(panel.clone(), cx));
+    cx.run_until_parked();
+    let bell = cx.debug_bounds("bell").expect("bell").center();
+    cx.simulate_mouse_down(bell, gpui::MouseButton::Left, gpui::Modifiers::default());
     assert!(shown(cx));
 }
 

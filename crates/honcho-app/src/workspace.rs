@@ -110,7 +110,9 @@ pub struct Workspace {
     /// A plugin's panel over the right side, and how many times one has
     /// opened, so each opening slides in.
     drawer: Option<(gpui::AnyView, usize)>,
-    drawer_closed_by_click: Option<(EntityId, std::time::Instant)>,
+    /// A press on the toolbar, where the drawer's own button is, which
+    /// toggles the drawer itself.
+    pressed_tools: bool,
     drawers_opened: usize,
     center: Entity<crate::notifications::Center>,
     notifications_open: bool,
@@ -156,7 +158,7 @@ impl Workspace {
             toast: None,
             tools: Vec::new(),
             drawer: None,
-            drawer_closed_by_click: None,
+            pressed_tools: false,
             drawers_opened: 0,
             center: crate::notifications::center(cx),
             notifications_open: false,
@@ -1534,6 +1536,10 @@ impl Workspace {
             .gap_1()
             .px_2()
             .h_full()
+            // seen before the drawer hears the press is outside it
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                this.pressed_tools = this.drawer.is_some();
+            }))
             .children(self.tools.iter().cloned())
             .child(bell)
     }
@@ -2131,12 +2137,6 @@ impl Workspace {
 
     /// Opens it, or closes it if it's the one showing.
     pub fn toggle_drawer<V: Render>(&mut self, view: Entity<V>, cx: &mut Context<Self>) {
-        // the click on its own button already closed it on the way down
-        if let Some((id, at)) = self.drawer_closed_by_click.take() {
-            if id == view.entity_id() && at.elapsed() < std::time::Duration::from_millis(500) {
-                return;
-            }
-        }
         if self.shows_drawer(view.entity_id()) {
             self.close_drawer(cx);
         } else {
@@ -2181,11 +2181,7 @@ impl Workspace {
                 // a click anywhere else closes it, like other slide-over
                 // panels, and still does what it was for
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    if this.modal.is_none() {
-                        this.drawer_closed_by_click = this
-                            .drawer
-                            .as_ref()
-                            .map(|(v, _)| (v.entity_id(), std::time::Instant::now()));
+                    if !std::mem::take(&mut this.pressed_tools) && this.modal.is_none() {
                         this.close_drawer(cx);
                     }
                 }))
