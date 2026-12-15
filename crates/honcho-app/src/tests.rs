@@ -3297,7 +3297,9 @@ fn a_plugins_connections_are_offered_and_open_through_it(cx: &mut TestAppContext
         })
     });
 
+    // the plugin's action sits under the dialog's entry, at the bottom
     pick(cx);
+    press(cx, "down");
     press(cx, "down");
     press(cx, "enter");
     assert!(asked.get());

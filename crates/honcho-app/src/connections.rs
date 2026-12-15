@@ -124,8 +124,14 @@ pub type MakeAction = fn() -> Box<dyn Action>;
 /// a driver. They're listed in their own group under Connect…, and a tab
 /// on one reconnects at launch like any other.
 pub trait ConnectionSource: 'static {
-    /// The group's heading, "From teammates" say.
+    /// What its connections are, "From Teammates" say.
     fn title(&self) -> &str;
+
+    /// The heading a connection is listed under, when they aren't all one
+    /// group: one per teammate, say.
+    fn group(&self, _saved: &SavedConnection, _cx: &App) -> String {
+        self.title().to_string()
+    }
 
     /// Each needs an id no saved connection has; `driver` sets the dialect.
     fn connections(&self, cx: &App) -> Vec<SavedConnection>;
@@ -137,7 +143,8 @@ pub trait ConnectionSource: 'static {
         cx: &App,
     ) -> Task<Result<Session, DbError>>;
 
-    /// An entry under the group for getting more, with what it does.
+    /// An entry at the bottom of the Connect… list for getting more, with
+    /// what it does.
     fn more(&self) -> Option<(&'static str, MakeAction)> {
         None
     }
@@ -180,10 +187,10 @@ pub fn from_sources(cx: &App) -> Vec<(String, SavedConnection)> {
     sources(cx)
         .iter()
         .flat_map(|s| {
-            let title = s.title().to_string();
             s.connections(cx)
                 .into_iter()
-                .map(move |c| (title.clone(), c))
+                .map(|c| (s.group(&c, cx), c))
+                .collect::<Vec<_>>()
         })
         .collect()
 }

@@ -1071,7 +1071,6 @@ impl Workspace {
             })
             .collect();
         for source in connections::sources(cx) {
-            let group = Some(SharedString::from(source.title().to_string()));
             let spaces = &cx.global::<connections::Connections>().workspaces;
             let shown: Vec<_> = source
                 .connections(cx)
@@ -1080,14 +1079,14 @@ impl Workspace {
                 .collect();
             for saved in shown {
                 list.push(Choice {
-                    group: group.clone(),
+                    group: Some(source.group(&saved, cx).into()),
                     pick: Pick::Connection(saved, None),
                     open: false,
                 });
             }
             if let Some((label, action)) = source.more() {
                 list.push(Choice {
-                    group,
+                    group: None,
                     pick: Pick::Action(label.into(), action),
                     open: false,
                 });
