@@ -828,6 +828,60 @@ impl Workspace {
         query.update(cx, |q, cx| q.show_results(kind, collected, cx));
     }
 
+    /// A tab with `sql` on `saved`, titled `title` and never asking to be
+    /// saved, for a plugin to fill in with [`QueryTab::set_header`] and the
+    /// like.
+    pub fn open_query_tab(
+        &mut self,
+        title: String,
+        sql: String,
+        saved: SavedConnection,
+        database: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<QueryTab> {
+        self.new_tab(sql, None, window, cx);
+        self.active_editor().update(cx, |e, cx| {
+            e.label = Some(title);
+            e.disposable = true;
+            cx.notify();
+        });
+        let query = self.active_query_tab().clone();
+        query.update(cx, |q, cx| q.open_saved(saved, database, false, cx));
+        query
+    }
+
+    /// Brings the tab forward if it's still open here.
+    pub fn show_query_tab(
+        &mut self,
+        tab: &Entity<QueryTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(ix) = self.query_tab_ix(tab) else {
+            return false;
+        };
+        self.activate(ix, window, cx);
+        true
+    }
+
+    pub fn close_query_tab(
+        &mut self,
+        tab: &Entity<QueryTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ix) = self.query_tab_ix(tab) {
+            self.close(ix, window, cx);
+        }
+    }
+
+    fn query_tab_ix(&self, tab: &Entity<QueryTab>) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|e| self.query_tabs.get(&e.entity_id()) == Some(tab))
+    }
+
     fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.active = ix.min(self.tabs.len() - 1);
         let editor = self.active_editor().clone();

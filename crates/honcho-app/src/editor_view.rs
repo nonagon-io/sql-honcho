@@ -176,6 +176,8 @@ pub struct EditorView {
     pub read_only: bool,
     /// The tab title in place of the file name, for text that isn't a file.
     pub label: Option<String>,
+    /// Never asks to be saved, for text that only lives in its tab.
+    pub disposable: bool,
     /// Find matches to highlight, sorted, in char offsets.
     pub search_matches: Vec<Range<usize>>,
     /// The find bar has a query for this editor, even if nothing matched.
@@ -228,6 +230,7 @@ impl EditorView {
             masked: false,
             read_only: false,
             label: None,
+            disposable: false,
             search_matches: Vec::new(),
             searching: false,
             run_target: None,
@@ -288,7 +291,7 @@ impl EditorView {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.editor.revision() != self.saved_revision
+        !self.disposable && self.editor.revision() != self.saved_revision
     }
 
     /// Untitled and never touched, so opening a file can reuse the tab.
