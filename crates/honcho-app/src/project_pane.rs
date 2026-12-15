@@ -318,7 +318,7 @@ impl ProjectPane {
             PromptLevel::Warning,
             &message,
             Some("Pulling them replaces the files with the server's version."),
-            &["Cancel", "Skip those", "Pull them too"],
+            &["Cancel", "Skip Those", "Pull Them Too"],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -363,9 +363,9 @@ impl ProjectPane {
                 }
             ));
             if !mine.is_empty() {
-                buttons.push("Apply mine only");
+                buttons.push("Apply Mine Only");
             }
-            buttons.push("Apply all");
+            buttons.push("Apply All");
         }
         let all_index = buttons.len() - 1;
         let answer = window.prompt(
@@ -606,15 +606,15 @@ impl Render for ProjectPane {
             let e = self.entries.get(ix)?;
             let mut actions = Vec::new();
             if e.file.is_some() {
-                actions.push(("Open file", MenuAction::Open));
+                actions.push(("Open File", MenuAction::Open));
             }
-            actions.push(("Compare with server", MenuAction::Compare));
+            actions.push(("Compare with Server", MenuAction::Compare));
             let fresh = self.fresh && !busy;
             if e.server.is_some() && fresh {
-                actions.push(("Pull from server", MenuAction::Pull));
+                actions.push(("Pull from Server", MenuAction::Pull));
             }
             if e.file.is_some() && fresh {
-                actions.push(("Apply to server…", MenuAction::Apply));
+                actions.push(("Apply to Server…", MenuAction::Apply));
             }
             Some(
                 deferred(
@@ -714,7 +714,7 @@ impl Render for ProjectPane {
                     .child(div().my_1().h(px(1.)).bg(Theme::border()))
                     .child(
                         item("project-open-another".into())
-                            .child("Open project folder…")
+                            .child("Open Project Folder…")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.picker_open = false;
                                 cx.emit(ProjectEvent::OpenAnother);

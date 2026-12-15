@@ -119,7 +119,7 @@ pub enum TabEvent {
     /// Run or Explain was asked for without a connection: use one that's
     /// already open, or ask.
     NeedConnection,
-    /// "Other connection…" in the list: the connections dialog.
+    /// "Other Connection…" in the list: the connections dialog.
     OtherConnection,
     /// An Apply went through: the database's objects changed.
     Applied {
@@ -557,7 +557,7 @@ impl QueryTab {
                         &message,
                         Some("Applying replaces whatever is there now with this script."),
                         // Cancel first so Enter doesn't confirm by reflex
-                        &["Cancel", "Apply anyway"],
+                        &["Cancel", "Apply Anyway"],
                         cx,
                     )
                 }) else {
@@ -1295,7 +1295,7 @@ impl QueryTab {
                             "Switching closes its connection, which rolls the transaction \
                              back. Temp tables and SET options go with it.",
                         ),
-                        &["Cancel", "Roll back and switch"],
+                        &["Cancel", "Roll Back and Switch"],
                         cx,
                     )
                 }) else {
@@ -1700,7 +1700,7 @@ impl QueryTab {
 
     fn move_connection(&mut self, delta: isize, cx: &mut Context<Self>) {
         if let Some(list) = &self.connections {
-            // one past the end is "Other connection…"
+            // one past the end is "Other Connection…"
             let last = list.len() as isize;
             self.connection_ix = (self.connection_ix as isize + delta).clamp(0, last) as usize;
             cx.notify();
@@ -1836,7 +1836,7 @@ impl QueryTab {
                     .when(!list.is_empty(), |d| {
                         d.mt_1().border_t_1().border_color(Theme::border())
                     })
-                    .child("Other connection…"),
+                    .child("Other Connection…"),
             );
         let backdrop = div()
             .id("connection-backdrop")
@@ -2127,11 +2127,11 @@ impl QueryTab {
             })
             .when(has_plan, |d| {
                 d.child(
-                    small("copy-plan", "Copy plan")
+                    small("copy-plan", "Copy Plan")
                         .on_click(cx.listener(|this, _, _, cx| this.copy_plan(cx))),
                 )
                 .child(
-                    small("save-plan", "Save plan")
+                    small("save-plan", "Save Plan")
                         .on_click(cx.listener(|this, _, _, cx| this.save_plan(cx))),
                 )
             })

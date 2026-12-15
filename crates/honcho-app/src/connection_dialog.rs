@@ -85,7 +85,7 @@ enum Section {
 fn auth_label(auth: SshAuth) -> &'static str {
     match auth {
         SshAuth::Password => "Password",
-        SshAuth::Key => "Key file",
+        SshAuth::Key => "Key File",
         SshAuth::Agent => "Agent",
     }
 }
@@ -96,14 +96,14 @@ fn mode_label(mode: TlsMode) -> &'static str {
         TlsMode::Prefer => "Prefer",
         TlsMode::Require => "Require",
         TlsMode::VerifyCa => "Verify CA",
-        TlsMode::VerifyFull => "Verify full",
+        TlsMode::VerifyFull => "Verify Full",
     }
 }
 
 /// SQL Server sign-in methods, as `options["auth"]` holds them.
 const SQL_SERVER_AUTHS: [(&str, &str, &str); 3] = [
-    ("sql", "SQL login", ""),
-    ("aad", "Entra token", "Token goes in Password."),
+    ("sql", "SQL Login", ""),
+    ("aad", "Entra Token", "Token goes in Password."),
     ("windows", "Windows", "Empty User signs in as you."),
 ];
 
@@ -934,7 +934,7 @@ impl Render for ConnectionDialog {
                                 .py_1()
                                 .bg(Theme::accent_dim())
                                 .child(color_dot(self.draft.color))
-                                .child(div().text_color(Theme::muted()).child("New connection")),
+                                .child(div().text_color(Theme::muted()).child("New Connection")),
                         )
                     }),
             )
@@ -1108,7 +1108,7 @@ impl Render for ConnectionDialog {
         }));
         let auto_reconnect = checkbox(
             "auto-reconnect",
-            "Reconnect automatically",
+            "Reconnect Automatically",
             "after the server closes it",
             self.draft.auto_reconnect,
         )
@@ -1183,7 +1183,7 @@ impl Render for ConnectionDialog {
                     .child(section_tab(
                         "section-ssh",
                         match &self.draft.ssh {
-                            Some(_) => "SSH · on".into(),
+                            Some(_) => "SSH · On".into(),
                             None => "SSH".into(),
                         },
                         Section::Ssh,
@@ -1192,7 +1192,7 @@ impl Render for ConnectionDialog {
 
         let ssh_on = self.draft.ssh.is_some();
         let auth = self.draft.ssh.as_ref().map(|s| s.auth).unwrap_or_default();
-        let ssh_toggle = checkbox("ssh-on", "Connect through SSH", "", ssh_on)
+        let ssh_toggle = checkbox("ssh-on", "Connect Through SSH", "", ssh_on)
             .on_click(cx.listener(move |this, _, _, cx| this.set_ssh(!ssh_on, cx)));
         let auths =
             div()
@@ -1282,9 +1282,9 @@ impl Render for ConnectionDialog {
                                 .child(mode_hint(tls_mode)),
                         ),
                     )
-                    .child(path_row("CA file", &self.fields.ca, "browse-ca"))
-                    .child(path_row("Client cert", &self.fields.cert, "browse-cert"))
-                    .child(path_row("Client key", &self.fields.key, "browse-key")),
+                    .child(path_row("CA File", &self.fields.ca, "browse-ca"))
+                    .child(path_row("Client Cert", &self.fields.cert, "browse-cert"))
+                    .child(path_row("Client Key", &self.fields.key, "browse-key")),
                 Section::Ssh => d
                     .child(
                         div()
@@ -1299,13 +1299,13 @@ impl Render for ConnectionDialog {
                     .when(ssh_on, |d| {
                         d.child(
                             row()
-                                .child(field("SSH host", &self.fields.ssh_host, None).flex_1())
+                                .child(field("SSH Host", &self.fields.ssh_host, None).flex_1())
                                 .child(field("Port", &self.fields.ssh_port, Some(84.))),
                         )
-                        .child(field("SSH user", &self.fields.ssh_user, None))
+                        .child(field("SSH User", &self.fields.ssh_user, None))
                         .child(row().child(label("Auth")).child(auths))
                         .when(auth == SshAuth::Key, |d| {
-                            d.child(path_row("Key file", &self.fields.ssh_key, "browse-ssh-key"))
+                            d.child(path_row("Key File", &self.fields.ssh_key, "browse-ssh-key"))
                                 .child(field("Passphrase", &self.fields.ssh_secret, None))
                         })
                         .when(auth == SshAuth::Password, |d| {
@@ -1354,7 +1354,7 @@ impl Render for ConnectionDialog {
                                 }),
                             ))
                             .child(
-                                button_with_id("host-key-trust", "Trust and connect", true, true)
+                                button_with_id("host-key-trust", "Trust and Connect", true, true)
                                     .on_click(cx.listener(|this, _, _, cx| this.trust_host_key(cx))),
                             ),
                     )

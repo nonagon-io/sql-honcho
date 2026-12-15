@@ -264,9 +264,9 @@ impl Render for WorkspaceForm {
                     div()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(if self.is_new {
-                            "New workspace"
+                            "New Workspace"
                         } else {
-                            "Edit workspace"
+                            "Edit Workspace"
                         }),
                 )
                 .child(

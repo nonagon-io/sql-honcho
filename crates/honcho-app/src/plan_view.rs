@@ -237,9 +237,9 @@ impl PlanView {
         add("Object", n.object.clone());
         add("Index", n.index.clone());
         add("Condition", n.condition.clone());
-        add("Estimated rows", n.est_rows.map(count));
-        add("Estimated cost", n.est_cost.map(|c| format!("{c:.2}")));
-        add("Actual rows", n.actual_rows.map(count));
+        add("Estimated Rows", n.est_rows.map(count));
+        add("Estimated Cost", n.est_cost.map(|c| format!("{c:.2}")));
+        add("Actual Rows", n.actual_rows.map(count));
         add("Loops", n.loops.map(count));
         add("Time", n.actual_ms.map(ms));
         for (k, v) in &n.details {
@@ -348,7 +348,7 @@ impl Render for PlanView {
             .border_color(Theme::border())
             .child(div().flex_1().min_w(px(140.)).child("Operation"))
             .child(object_cell().child("Object"))
-            .when(self.est_rows, |d| d.child(header("Est. rows", 72.)))
+            .when(self.est_rows, |d| d.child(header("Est. Rows", 72.)))
             .when(analyzed, |d| d.child(header("Rows", 72.)))
             .when(self.measure, |d| {
                 d.child(header(if analyzed { "Time" } else { "Cost" }, 72.))

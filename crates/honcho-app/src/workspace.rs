@@ -347,7 +347,7 @@ impl Workspace {
                         "Which database?",
                         Some(
                             "A project holds one database. Expand this connection, \
-                             right-click the database and pick Save to project folder…",
+                             right-click the database and pick Save to Project Folder…",
                         ),
                         &["OK"],
                         cx,
@@ -375,7 +375,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Open project".into()),
+            prompt: Some("Open Project".into()),
         });
         cx.spawn_in(window, async move |this, cx| match rx.await {
             Ok(Ok(Some(paths))) => {
@@ -391,7 +391,7 @@ impl Workspace {
                     }
                     Err(e) => {
                         let detail = format!(
-                            "{e}\n\nTo start one, right-click a database in the browser and pick Save to project folder…"
+                            "{e}\n\nTo start one, right-click a database in the browser and pick Save to Project Folder…"
                         );
                         let answer = this.update_in(cx, |_, window, cx| {
                             window.prompt(
@@ -427,7 +427,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Use folder".into()),
+            prompt: Some("Use Folder".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let root = match rx.await {
@@ -455,7 +455,7 @@ impl Workspace {
                             PromptLevel::Warning,
                             &message,
                             Some("Pointing it at another database makes every file compare against that one."),
-                            &["Cancel", "Point it here"],
+                            &["Cancel", "Point It Here"],
                             cx,
                         )
                     }) else {
@@ -2430,12 +2430,12 @@ impl Workspace {
                     .text_color(Theme::text())
                     .cursor_pointer()
                     .hover(|d| d.bg(Theme::border()))
-                    .child("Open project folder…")
+                    .child("Open Project Folder…")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_project(&OpenProject, window, cx)
                     })),
             )
-            .child("To start one, right-click a database in the Database tab and pick Save to project folder….")
+            .child("To start one, right-click a database in the Database tab and pick Save to Project Folder….")
     }
 }
 
@@ -2592,7 +2592,7 @@ impl Workspace {
                     .child(
                         item("ws-all".into())
                             .child(mark(current.is_none()))
-                            .child("All connections")
+                            .child("All Connections")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.switch_workspace(None, window, cx)
                             })),
@@ -2608,7 +2608,7 @@ impl Workspace {
                             }))
                     }))
                     .child(div().my_1().h(px(1.)).bg(Theme::border()))
-                    .child(item("ws-new".into()).child("New workspace…").on_click(
+                    .child(item("ws-new".into()).child("New Workspace…").on_click(
                         cx.listener(|this, _, window, cx| this.edit_workspace(None, window, cx)),
                     ))
                     .when_some(active.clone(), |d, w| {
@@ -2621,7 +2621,7 @@ impl Workspace {
                         )
                         .child(
                             item("ws-delete".into())
-                                .child("Delete workspace…")
+                                .child("Delete Workspace…")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.delete_workspace(window, cx)
                                 })),
@@ -2659,7 +2659,7 @@ impl Workspace {
                     .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(
                         match &active {
                             Some(w) => w.name.clone(),
-                            None => "All connections".into(),
+                            None => "All Connections".into(),
                         },
                     ))
                     .child(div().text_color(Theme::muted()).child("▾"))
@@ -2749,7 +2749,7 @@ fn project_state_path(cx: &App) -> PathBuf {
         .with_file_name("project.json")
 }
 
-/// The project folders of one workspace, or of "All connections".
+/// The project folders of one workspace, or of "All Connections".
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 struct ProjectList {
     #[serde(default)]
