@@ -93,8 +93,6 @@ pub fn bindings(p: Platform) -> Vec<Binding> {
             ("enter", SaveWorkspace, Some("WorkspaceName")),
             ("tab", NextParam, Some("RoutineParam")),
             ("shift-tab", PrevParam, Some("RoutineParam")),
-            ("tab", NextField, CONNECTION_FIELD),
-            ("shift-tab", PrevField, CONNECTION_FIELD),
             ("up", CellUp, RESULT_GRID),
             ("down", CellDown, RESULT_GRID),
             ("left", CellLeft, RESULT_GRID),
@@ -352,6 +350,9 @@ fn workspace(p: Platform) -> Vec<Binding> {
         p,
         [
             ("P-n", NewFile, None),
+            ("P-t", NewBlankTab, None),
+            ("tab", FocusNext, None),
+            ("shift-tab", FocusPrev, None),
             ("P-o", OpenFile, None),
             ("P-s", Save, None),
             ("P-shift-s", SaveAs, None),

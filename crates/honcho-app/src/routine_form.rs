@@ -1,6 +1,7 @@
 //! A form for a routine's parameters. It writes the CALL out for the user
 //! to see, and running puts that script in a new tab.
 
+use crate::controls::Control;
 use gpui::{
     actions, div, prelude::*, px, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
     Window,
@@ -129,6 +130,7 @@ fn mode_name(mode: ParamMode) -> &'static str {
 fn button(id: &'static str, label: &'static str, primary: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .control()
         .px_3()
         .py_1()
         .rounded_md()

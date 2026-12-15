@@ -314,11 +314,23 @@ fn status(d: &Entity<ConnectionDialog>, cx: &mut VisualTestContext) -> Option<St
     d.read_with(cx, |d, _| d.status_text().map(str::to_string))
 }
 
-/// Fills the form field by field, the way a user tabs through it.
+/// Moves between the connection form's fields, skipping the buttons Tab
+/// also stops at.
+fn next_field(cx: &mut VisualTestContext, steps: isize) {
+    for _ in 0..steps.abs() {
+        if steps > 0 {
+            cx.dispatch_action(crate::connection_dialog::NextField);
+        } else {
+            cx.dispatch_action(crate::connection_dialog::PrevField);
+        }
+    }
+}
+
+/// Fills the form field by field; Tab also stops at the buttons between.
 fn fill(cx: &mut VisualTestContext, values: [&str; 6]) {
     for (i, v) in values.iter().enumerate() {
         if i > 0 {
-            press(cx, "tab");
+            cx.dispatch_action(crate::connection_dialog::NextField);
         }
         cx.simulate_input(v);
     }
@@ -390,7 +402,7 @@ fn a_sqlite_connection_is_just_a_file(cx: &mut TestAppContext) {
     assert_eq!(status(&d, cx).as_deref(), Some("Pick the database file."));
 
     // name, then straight to the file
-    press(cx, "tab");
+    next_field(cx, 1);
     cx.simulate_input(&path.display().to_string());
     press(cx, "enter");
     wait_until(cx, |cx| dialog(&ws, cx).is_none());
@@ -446,7 +458,8 @@ fn password_field_wont_copy(cx: &mut TestAppContext) {
         cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
         Some("before")
     );
-    press(cx, "shift-tab P-a P-c");
+    next_field(cx, -1);
+    press(cx, "P-a P-c");
     assert_eq!(
         cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
         Some("admin"),
@@ -628,6 +641,12 @@ fn new_tabs_open_where_the_current_tab_or_the_browser_is(cx: &mut TestAppContext
     b.update(cx, |b, cx| b.reveal(&id, Some("analytics"), cx));
     press(cx, "P-n");
     wait_for_target(&ws, cx, "analytics");
+
+    // a blank tab takes nothing along
+    press(cx, "P-t");
+    cx.run_until_parked();
+    let tab = ws.read_with(cx, |ws, _| ws.active_query_tab().clone());
+    assert!(tab.read_with(cx, |t, _| t.connection.is_none()));
 }
 
 #[gpui::test]
@@ -787,7 +806,7 @@ fn a_saved_password_is_kept_cleared_or_replaced(cx: &mut TestAppContext) {
         press(cx, "P-shift-c");
         let d = dialog(&ws, cx).unwrap();
         // name, host, port, user, then the password
-        press(cx, "tab tab tab tab");
+        next_field(cx, 4);
         press(cx, password_keys);
         d.update(cx, |d, cx| d.save(cx));
         cx.run_until_parked();
@@ -801,7 +820,8 @@ fn a_saved_password_is_kept_cleared_or_replaced(cx: &mut TestAppContext) {
 
     // typing replaces it
     press(cx, "P-shift-c");
-    press(cx, "tab tab tab tab end");
+    next_field(cx, 4);
+    press(cx, "end");
     cx.simulate_input("x");
     let d = dialog(&ws, cx).unwrap();
     d.update(cx, |d, cx| d.save(cx));
@@ -1368,7 +1388,7 @@ fn tls_settings_are_saved(cx: &mut TestAppContext) {
     });
     // the TLS tab's fields: CA, client cert, client key
     cx.simulate_input("/etc/ca.pem");
-    press(cx, "tab");
+    next_field(cx, 1);
     cx.simulate_input("/home/me/client.pem");
     d.update(cx, |d, cx| d.save(cx));
     cx.run_until_parked();
@@ -1377,7 +1397,7 @@ fn tls_settings_are_saved(cx: &mut TestAppContext) {
         Some("A client certificate needs both the certificate and its key.")
     );
 
-    press(cx, "tab");
+    next_field(cx, 1);
     cx.simulate_input("/home/me/client-key.pem");
     d.update(cx, |d, cx| d.save(cx));
     cx.run_until_parked();
@@ -1419,11 +1439,11 @@ fn ssh_settings_are_saved_with_the_secret_in_the_keyring(cx: &mut TestAppContext
 
     // host, port, user, password: the key file field is hidden for passwords
     cx.simulate_input("bastion");
-    press(cx, "tab");
+    next_field(cx, 1);
     cx.simulate_input("2222");
-    press(cx, "tab");
+    next_field(cx, 1);
     cx.simulate_input("ops");
-    press(cx, "tab");
+    next_field(cx, 1);
     cx.simulate_input("ssh pw");
     d.update(cx, |d, cx| d.save(cx));
     cx.run_until_parked();
@@ -2923,10 +2943,12 @@ impl gpui::Render for KeyDialog {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
+        use crate::controls::Control;
         use gpui::{InteractiveElement, ParentElement, StatefulInteractiveElement};
         gpui::div().child(self.input.render(window, cx)).child(
             gpui::div()
                 .id("key-done")
+                .control()
                 .debug_selector(|| "key-done".into())
                 .child("Done")
                 .on_click(|_, window, cx| {
@@ -2938,12 +2960,16 @@ impl gpui::Render for KeyDialog {
 
 #[gpui::test]
 fn plugins_open_dialogs_and_toasts(cx: &mut TestAppContext) {
+    let shown: std::rc::Rc<std::cell::RefCell<Option<Entity<KeyDialog>>>> = Default::default();
+    let keep = shown.clone();
     cx.update(|cx| {
-        cx.on_action(|_: &EnterKey, cx| {
-            Workspace::with_active(cx, |ws, window, cx| {
+        cx.on_action(move |_: &EnterKey, cx| {
+            let keep = keep.clone();
+            Workspace::with_active(cx, move |ws, window, cx| {
                 let dialog = cx.new(|cx| KeyDialog {
                     input: crate::TextInput::new("KeyField", "License", cx),
                 });
+                *keep.borrow_mut() = Some(dialog.clone());
                 ws.open_modal(dialog, window, cx);
             });
         });
@@ -2966,6 +2992,28 @@ fn plugins_open_dialogs_and_toasts(cx: &mut TestAppContext) {
     open_dialog(cx);
     let at = cx.debug_bounds("key-done").expect("the button").center();
     cx.simulate_click(at, gpui::Modifiers::default());
+    assert!(!ws.read_with(cx, |ws, _| ws.has_modal()));
+
+    // tab reaches the button and stays in the dialog; enter presses it
+    open_dialog(cx);
+    let on_input = |cx: &mut VisualTestContext| {
+        let d = shown.borrow().clone().unwrap();
+        cx.update(|window, cx| d.read(cx).input.is_focused(window, cx))
+    };
+    assert!(on_input(cx));
+    press(cx, "tab");
+    assert!(!on_input(cx));
+    assert!(ws.read_with(cx, |ws, _| ws.has_modal()));
+    press(cx, "tab");
+    assert!(
+        on_input(cx),
+        "back round to the field, not the editor behind"
+    );
+    press(cx, "shift-tab enter");
+    // a keyboard press lands on the key's release
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
     assert!(!ws.read_with(cx, |ws, _| ws.has_modal()));
 
     // a click inside stays, one outside closes it

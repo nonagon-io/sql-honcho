@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use crate::controls::Control;
 use gpui::{
     actions, div, prelude::*, px, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
     SharedString, Window,
@@ -115,6 +116,7 @@ impl Focusable for WorkspaceForm {
 fn button(id: &'static str, label: &'static str, primary: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .control()
         .px_3()
         .py_1()
         .rounded_md()
@@ -178,6 +180,7 @@ impl Render for WorkspaceForm {
                 let active = self.draft.color == tag;
                 div()
                     .id(SharedString::from(format!("ws-color-{tag:?}")))
+                    .control()
                     .size(px(18.))
                     .rounded_full()
                     .border_2()
@@ -219,6 +222,7 @@ impl Render for WorkspaceForm {
             let id = c.id.clone();
             let row = div()
                 .id(SharedString::from(format!("ws-conn-{}", c.id)))
+                .control()
                 .flex()
                 .items_center()
                 .gap_2()

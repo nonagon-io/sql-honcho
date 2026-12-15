@@ -37,6 +37,7 @@ pub fn menus(p: Platform) -> Vec<MenuSpec> {
         "File",
         [
             ("New File", workspace::NewFile),
+            ("New Blank Tab", workspace::NewBlankTab),
             ("Open…", workspace::OpenFile),
             ("Open Project Folder…", workspace::OpenProject),
             -,
