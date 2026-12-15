@@ -19,7 +19,7 @@ use crate::keymap::Platform;
 use crate::palette::{CommandPalette, PaletteEvent};
 use crate::plugin::Panel;
 use crate::project_pane::{ProjectEvent, ProjectPane};
-use crate::query::{Origin, QueryTab, TabEvent};
+use crate::query::{Choice, Origin, Pick, QueryTab, TabEvent};
 use crate::routine_form::{FormEvent, RoutineForm};
 use crate::theme::{self, EditorFont, Theme, FONT_SIZE};
 use crate::workspace_form::{WorkspaceForm, WorkspaceFormEvent};
@@ -1038,11 +1038,12 @@ impl Workspace {
     }
 
     /// Offers the connections open in the browser, each on the database
-    /// selected there; with none open, straight to the dialog.
+    /// selected there, then plugins' connections; with none of either,
+    /// straight to the dialog.
     fn pick_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let browser = self.browser.read(cx);
         let selected = browser.selected_target(cx);
-        let list: Vec<_> = browser
+        let mut list: Vec<Choice> = browser
             .open_connections(cx)
             .into_iter()
             .map(|saved| {
@@ -1050,9 +1051,27 @@ impl Workspace {
                     .as_ref()
                     .filter(|(s, _)| s.id == saved.id)
                     .and_then(|(_, d)| d.clone());
-                (saved, database)
+                Choice {
+                    group: None,
+                    pick: Pick::Connection(saved, database),
+                }
             })
             .collect();
+        for source in connections::sources(cx) {
+            let group = Some(SharedString::from(source.title().to_string()));
+            for saved in source.connections(cx) {
+                list.push(Choice {
+                    group: group.clone(),
+                    pick: Pick::Connection(saved, None),
+                });
+            }
+            if let Some((label, action)) = source.more() {
+                list.push(Choice {
+                    group,
+                    pick: Pick::Action(label.into(), action),
+                });
+            }
+        }
         if list.is_empty() {
             self.open_connections(window, cx);
         } else {
@@ -2615,7 +2634,7 @@ impl Workspace {
     /// Puts the tabs open at launch back on what they were connected to:
     /// a file on what it last ran against, other tabs on the last
     /// connection used. Each gets its own session.
-    fn reconnect_tabs(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reconnect_tabs(&mut self, cx: &mut Context<Self>) {
         let state = tab_state(cx);
         for q in self.query_tabs.values() {
             let path = q.read(cx).editor.read(cx).path.clone();
@@ -2626,14 +2645,16 @@ impl Workspace {
                 continue;
             };
             let database = remembered["database"].as_str().map(str::to_string);
-            let saved = cx
-                .global::<connections::Connections>()
-                .store
-                .connections()
-                .iter()
-                .find(|c| c.id == id)
-                .cloned();
-            if let Some(saved) = saved.filter(|s| connections::driver(s.driver).is_some()) {
+            // a plugin's connection opens through the plugin, not a driver
+            let saved = connections::find(id, cx);
+            if let Some(saved) = saved.filter(|s| {
+                connections::driver(s.driver).is_some()
+                    || cx
+                        .global::<connections::Connections>()
+                        .store
+                        .get(&s.id)
+                        .is_none()
+            }) {
                 q.update(cx, |q, cx| {
                     if q.connection.is_none() {
                         q.open_saved(saved, database, false, cx)

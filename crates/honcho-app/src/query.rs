@@ -203,6 +203,23 @@ struct Running {
     _ticker: Task<()>,
 }
 
+/// An entry in the Connect… list.
+#[derive(Clone)]
+pub struct Choice {
+    /// Its heading; none is the browser's open connections.
+    pub group: Option<SharedString>,
+    pub pick: Pick,
+}
+
+// a short list, so the size of an entry doesn't matter
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone)]
+pub enum Pick {
+    Connection(SavedConnection, Option<String>),
+    /// Something a plugin does, like adding a teammate's connection.
+    Action(SharedString, crate::connections::MakeAction),
+}
+
 pub struct QueryTab {
     focus: FocusHandle,
     pub editor: Entity<EditorView>,
@@ -216,7 +233,7 @@ pub struct QueryTab {
     database_ix: usize,
     database_focus: FocusHandle,
     /// The connection list, with the database to open each on.
-    connections: Option<Vec<(SavedConnection, Option<String>)>>,
+    connections: Option<Vec<Choice>>,
     connection_ix: usize,
     connection_focus: FocusHandle,
     /// Focus the database list on the next render; it opens after an await.
@@ -1648,17 +1665,15 @@ impl QueryTab {
     }
 
     /// Shows the connection list; the workspace fills it with what the
-    /// object browser has open.
-    pub fn show_connections(
-        &mut self,
-        list: Vec<(SavedConnection, Option<String>)>,
-        cx: &mut Context<Self>,
-    ) {
+    /// object browser has open and what plugins bring.
+    pub fn show_connections(&mut self, list: Vec<Choice>, cx: &mut Context<Self>) {
         self.databases = None;
         let current = self.connection.as_ref().map(|c| c.saved.id.clone());
         self.connection_ix = list
             .iter()
-            .position(|(s, _)| Some(&s.id) == current.as_ref())
+            .position(
+                |c| matches!(&c.pick, Pick::Connection(s, _) if Some(&s.id) == current.as_ref()),
+            )
             .unwrap_or(0);
         self.connections = Some(list);
         self.focus_connections = true;
@@ -1687,8 +1702,9 @@ impl QueryTab {
         let pending = self.pending.take();
         self.close_connections(window, cx);
         self.pending = pending;
-        match picked {
-            Some((saved, database)) => self.switch_to(saved, database, window, cx),
+        match picked.map(|c| c.pick) {
+            Some(Pick::Connection(saved, database)) => self.switch_to(saved, database, window, cx),
+            Some(Pick::Action(_, action)) => window.dispatch_action(action(), cx),
             None => cx.emit(TabEvent::OtherConnection),
         }
     }
@@ -1700,9 +1716,14 @@ impl QueryTab {
 
     #[cfg(test)]
     pub fn connection_names(&self) -> Option<Vec<String>> {
-        self.connections
-            .as_ref()
-            .map(|l| l.iter().map(|(s, _)| s.name.clone()).collect())
+        self.connections.as_ref().map(|l| {
+            l.iter()
+                .map(|c| match &c.pick {
+                    Pick::Connection(s, _) => s.name.clone(),
+                    Pick::Action(label, _) => label.to_string(),
+                })
+                .collect()
+        })
     }
 
     fn render_connections(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -1750,27 +1771,45 @@ impl QueryTab {
                 let ix = this.connection_ix;
                 this.pick_connection(ix, window, cx)
             }))
-            .when(!list.is_empty(), |d| {
-                d.child(
+            .children(list.iter().enumerate().flat_map(|(ix, choice)| {
+                let first = ix == 0 || list[ix - 1].group != choice.group;
+                let heading = first.then(|| {
                     div()
                         .px_3()
                         .py_0p5()
+                        .when(ix > 0, |d| {
+                            d.mt_1().border_t_1().border_color(Theme::border())
+                        })
                         .text_color(Theme::muted())
-                        .child("Open in the browser"),
-                )
-            })
-            .children(list.iter().enumerate().map(|(ix, (saved, database))| {
-                row(SharedString::from(format!("conn-{}", saved.id)), ix)
-                    .when(current.as_ref() == Some(&saved.id), |d| {
-                        d.text_color(Theme::accent())
-                    })
-                    .child(color_dot(saved.color))
-                    .child(saved.name.clone())
-                    .children(
-                        database
-                            .clone()
-                            .map(|db| div().text_color(Theme::muted()).child(db)),
-                    )
+                        .child(
+                            choice
+                                .group
+                                .clone()
+                                .unwrap_or_else(|| "Open in the browser".into()),
+                        )
+                        .into_any_element()
+                });
+                let entry = match &choice.pick {
+                    Pick::Connection(saved, database) => {
+                        row(SharedString::from(format!("conn-{}", saved.id)), ix)
+                            .when(current.as_ref() == Some(&saved.id), |d| {
+                                d.text_color(Theme::accent())
+                            })
+                            .child(color_dot(saved.color))
+                            .child(saved.name.clone())
+                            .children(
+                                database
+                                    .clone()
+                                    .map(|db| div().text_color(Theme::muted()).child(db)),
+                            )
+                    }
+                    Pick::Action(label, _) => {
+                        row(SharedString::from(format!("conn-action-{ix}")), ix)
+                            .text_color(Theme::muted())
+                            .child(label.clone())
+                    }
+                };
+                heading.into_iter().chain([entry.into_any_element()])
             }))
             .child(
                 row("conn-other".into(), other)

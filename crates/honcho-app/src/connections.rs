@@ -1,6 +1,7 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, Global, Hsla, Task};
+use gpui::{Action, App, Global, Hsla, Task};
 use honcho_config::{
     Bundled, Cached, ColorTag, ConnectionStore, Keyring, SavedConnection, Secrets, WorkspaceStore,
 };
@@ -116,6 +117,63 @@ fn platform_secrets() -> Arc<dyn Secrets> {
     }
 }
 
+/// Makes the action a menu entry dispatches.
+pub type MakeAction = fn() -> Box<dyn Action>;
+
+/// Connections a plugin brings, which open through the plugin rather than
+/// a driver. They're listed in their own group under Connect…, and a tab
+/// on one reconnects at launch like any other.
+pub trait ConnectionSource: 'static {
+    /// The group's heading, "From teammates" say.
+    fn title(&self) -> &str;
+
+    /// Each needs an id no saved connection has; `driver` sets the dialect.
+    fn connections(&self, cx: &App) -> Vec<SavedConnection>;
+
+    fn open(
+        &self,
+        saved: &SavedConnection,
+        database: Option<String>,
+        cx: &App,
+    ) -> Task<Result<Session, DbError>>;
+
+    /// An entry under the group for getting more, with what it does.
+    fn more(&self) -> Option<(&'static str, MakeAction)> {
+        None
+    }
+}
+
+#[derive(Default)]
+struct Sources(Vec<Rc<dyn ConnectionSource>>);
+
+impl Global for Sources {}
+
+pub fn add_source(source: impl ConnectionSource, cx: &mut App) {
+    cx.default_global::<Sources>().0.push(Rc::new(source));
+}
+
+pub fn sources(cx: &App) -> Vec<Rc<dyn ConnectionSource>> {
+    cx.try_global::<Sources>()
+        .map(|s| s.0.clone())
+        .unwrap_or_default()
+}
+
+fn source_of(id: &str, cx: &App) -> Option<(Rc<dyn ConnectionSource>, SavedConnection)> {
+    sources(cx).into_iter().find_map(|source| {
+        let saved = source.connections(cx).into_iter().find(|c| c.id == id)?;
+        Some((source, saved))
+    })
+}
+
+/// A saved connection, or one a plugin has, by id.
+pub fn find(id: &str, cx: &App) -> Option<SavedConnection> {
+    cx.global::<Connections>()
+        .store
+        .get(id)
+        .cloned()
+        .or_else(|| source_of(id, cx).map(|(_, saved)| saved))
+}
+
 /// Opens a session for a saved connection, on `database` if given. The
 /// keyring read happens off the UI thread, since it can wait on a prompt.
 pub fn open_session(
@@ -139,6 +197,11 @@ fn open(
     force_read_only: bool,
     cx: &App,
 ) -> Task<Result<Session, DbError>> {
+    if cx.global::<Connections>().store.get(&saved.id).is_none() {
+        if let Some((source, saved)) = source_of(&saved.id, cx) {
+            return source.open(&saved, database, cx);
+        }
+    }
     let Some(driver) = driver(saved.driver) else {
         return Task::ready(Err(DbError::Unsupported("this driver")));
     };

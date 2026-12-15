@@ -37,7 +37,7 @@ use gpui::{
 pub use input::TextInput;
 pub use notifications::{Notification, NotificationId};
 pub use plugin::{Command, Panel, Place, Plugin};
-pub use query::{QueryTab, RunFinished};
+pub use query::{Choice, Pick, QueryTab, RunFinished};
 use workspace::Workspace;
 
 /// A bare binary has no bundle to take an icon from, so the Dock would show

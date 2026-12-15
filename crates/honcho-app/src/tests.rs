@@ -3110,3 +3110,103 @@ fn a_plugin_opens_a_query_tab_and_hears_when_it_ran(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, |ws, _| ws.tab_count()), 1);
     assert!(!ws.update_in(cx, |ws, window, cx| ws.show_query_tab(&q, window, cx)));
 }
+
+gpui::actions!(test_plugin, [AddTeammate]);
+
+struct Teammates(std::rc::Rc<std::cell::Cell<u32>>);
+
+impl crate::connections::ConnectionSource for Teammates {
+    fn title(&self) -> &str {
+        "From teammates"
+    }
+
+    fn connections(&self, _: &App) -> Vec<honcho_config::SavedConnection> {
+        let mut saved = honcho_config::SavedConnection::new("shop · alice", DriverKind::Fake);
+        saved.id = "teammate:alice:shop".into();
+        vec![saved]
+    }
+
+    fn open(
+        &self,
+        _: &honcho_config::SavedConnection,
+        _: Option<String>,
+        cx: &App,
+    ) -> gpui::Task<Result<honcho_db::Session, honcho_db::DbError>> {
+        use honcho_db::Driver;
+        self.0.set(self.0.get() + 1);
+        let runtime = cx.global::<Connections>().runtime.clone();
+        cx.background_executor().spawn(async move {
+            let config = honcho_db::ConnectConfig {
+                database: Some("app".into()),
+                ..Default::default()
+            };
+            let conn = honcho_db::fake::FakeDriver::default()
+                .connect(&config)
+                .await?;
+            Ok(runtime.session(conn))
+        })
+    }
+
+    fn more(&self) -> Option<(&'static str, crate::connections::MakeAction)> {
+        Some(("Connection from teammate…", || Box::new(AddTeammate)))
+    }
+}
+
+#[gpui::test]
+fn a_plugins_connections_are_offered_and_open_through_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx, vec![]);
+    let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+    let asked = std::rc::Rc::new(std::cell::Cell::new(false));
+    let heard = asked.clone();
+    cx.update(|_, cx| {
+        crate::connections::add_source(Teammates(opened.clone()), cx);
+        cx.on_action(move |_: &AddTeammate, _| heard.set(true));
+    });
+    let pick = |cx: &mut VisualTestContext| {
+        let q = query_tab(&ws, cx);
+        q.update(cx, |_, cx| cx.emit(crate::query::TabEvent::PickConnection));
+        cx.run_until_parked();
+        q.read_with(cx, |q, _| q.connection_names())
+    };
+
+    // nothing open in the browser, but there's the plugin's group
+    assert_eq!(
+        pick(cx),
+        Some(vec![
+            "shop · alice".to_string(),
+            "Connection from teammate…".to_string()
+        ])
+    );
+    assert!(dialog(&ws, cx).is_none());
+    press(cx, "enter");
+    let q = query_tab(&ws, cx);
+    let name = |cx: &mut VisualTestContext| {
+        q.read_with(cx, |q, _| {
+            q.connection.as_ref().map(|c| c.saved.name.clone())
+        })
+    };
+    wait_until(cx, |cx| name(cx).is_some());
+    assert_eq!(name(cx).as_deref(), Some("shop · alice"));
+    assert_eq!(opened.get(), 1);
+
+    let editor = q.read_with(cx, |q, _| q.editor.clone());
+    editor.update(cx, |e, cx| e.set_text("rows 2", cx));
+    q.update_in(cx, |q, window, cx| q.run_all(window, cx));
+    wait_until(cx, |cx| {
+        q.read_with(cx, |q, cx| {
+            q.collected(cx)
+                .is_some_and(|c| c.results.first().is_some_and(|r| r.rows.len() == 2))
+        })
+    });
+
+    pick(cx);
+    press(cx, "down");
+    press(cx, "enter");
+    assert!(asked.get());
+
+    // the next launch puts the tab back through the plugin
+    q.update(cx, |q, cx| q.disconnect(cx));
+    ws.update(cx, |ws, cx| ws.reconnect_tabs(cx));
+    wait_until(cx, |cx| name(cx).is_some());
+    assert_eq!(opened.get(), 2);
+}

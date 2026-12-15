@@ -78,6 +78,12 @@ impl DbRuntime {
         });
         async move { rx.await.unwrap_or_else(|_| Err(stopped())) }
     }
+
+    /// A session on a connection made elsewhere, such as one a plugin
+    /// carries over its own channel.
+    pub fn session(&self, conn: Box<dyn Connection>) -> Session {
+        Session::spawn(self.handle(), conn, None, false, SessionOptions::default())
+    }
 }
 
 impl Drop for DbRuntime {
