@@ -2569,6 +2569,13 @@ fn play_icon() -> impl IntoElement {
     .flex_none()
 }
 
+/// How many of the list's entries are connections; they come first.
+fn connections_in(list: &[Choice]) -> usize {
+    list.iter()
+        .take_while(|c| matches!(c.pick, Pick::Connection(..)))
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2685,11 +2692,4 @@ mod tests {
         ed.add_cursor_vertical(true);
         assert!(target(&ed, DriverKind::MySql, false).is_err());
     }
-}
-
-/// How many of the list's entries are connections; they come first.
-fn connections_in(list: &[Choice]) -> usize {
-    list.iter()
-        .take_while(|c| matches!(c.pick, Pick::Connection(..)))
-        .count()
 }
