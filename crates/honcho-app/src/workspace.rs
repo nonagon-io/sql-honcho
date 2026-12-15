@@ -277,7 +277,7 @@ impl Workspace {
         crate::query::target(&self.active_editor().read(cx).editor, kind, false).map(|t| t.text)
     }
 
-    pub(crate) fn active_query_tab(&self) -> &Entity<QueryTab> {
+    pub fn active_query_tab(&self) -> &Entity<QueryTab> {
         &self.query_tabs[&self.active_editor().entity_id()]
     }
 
