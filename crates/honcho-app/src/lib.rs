@@ -3,6 +3,7 @@ mod catalog;
 mod commands;
 mod connection_dialog;
 pub mod connections;
+pub mod controls;
 mod editor_view;
 mod find;
 mod grid;

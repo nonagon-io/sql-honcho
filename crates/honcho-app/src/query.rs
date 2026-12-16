@@ -119,7 +119,7 @@ pub enum TabEvent {
     /// Run or Explain was asked for without a connection: use one that's
     /// already open, or ask.
     NeedConnection,
-    /// "Other Connection…" in the list: the connections dialog.
+    /// "Open Saved Connections…" in the list: the connections dialog.
     OtherConnection,
     /// An Apply went through: the database's objects changed.
     Applied {
@@ -1679,6 +1679,12 @@ impl QueryTab {
     /// object browser has open and what plugins bring.
     pub fn show_connections(&mut self, list: Vec<Choice>, cx: &mut Context<Self>) {
         self.databases = None;
+        // connections first; plugins' actions go with the dialog's entry
+        // at the bottom
+        let (mut list, actions): (Vec<_>, Vec<_>) = list
+            .into_iter()
+            .partition(|c| matches!(c.pick, Pick::Connection(..)));
+        list.extend(actions);
         let current = self.connection.as_ref().map(|c| c.saved.id.clone());
         self.connection_ix = list
             .iter()
@@ -1700,16 +1706,29 @@ impl QueryTab {
 
     fn move_connection(&mut self, delta: isize, cx: &mut Context<Self>) {
         if let Some(list) = &self.connections {
-            // one past the end is "Other Connection…"
+            // the dialog's entry sits between the connections and the
+            // actions, so there's one more than the list
             let last = list.len() as isize;
             self.connection_ix = (self.connection_ix as isize + delta).clamp(0, last) as usize;
             cx.notify();
         }
     }
 
-    /// Opens a session on the picked entry; past the end means the dialog.
+    /// The entry at a place in the list as it's drawn; `None` is the
+    /// dialog's, after the connections.
+    fn choice_at(&self, ix: usize) -> Option<Choice> {
+        let list = self.connections.as_ref()?;
+        let dialog = connections_in(list);
+        match ix.cmp(&dialog) {
+            std::cmp::Ordering::Less => list.get(ix).cloned(),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => list.get(ix - 1).cloned(),
+        }
+    }
+
+    /// Opens a session on the picked entry, the dialog, or a plugin's action.
     pub fn pick_connection(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = self.connections.as_ref().and_then(|l| l.get(ix).cloned());
+        let picked = self.choice_at(ix);
         let pending = self.pending.take();
         self.close_connections(window, cx);
         self.pending = pending;
@@ -1755,7 +1774,18 @@ impl QueryTab {
                     cx.listener(move |this, _, window, cx| this.pick_connection(ix, window, cx)),
                 )
         };
-        let other = list.len();
+        let dialog = connections_in(list);
+        let actions = list[dialog..].iter().enumerate().map(|(k, choice)| {
+            let label = match &choice.pick {
+                Pick::Action(label, _) => label.clone(),
+                Pick::Connection(saved, _) => saved.name.clone().into(),
+            };
+            row(
+                SharedString::from(format!("conn-action-{k}")),
+                dialog + 1 + k,
+            )
+            .child(label)
+        });
         let menu = div()
             .id("connection-list")
             .key_context("ConnectionList")
@@ -1782,7 +1812,7 @@ impl QueryTab {
                 let ix = this.connection_ix;
                 this.pick_connection(ix, window, cx)
             }))
-            .children(list.iter().enumerate().flat_map(|(ix, choice)| {
+            .children(list[..dialog].iter().enumerate().flat_map(|(ix, choice)| {
                 let first = ix == 0 || list[ix - 1].group != choice.group;
                 let heading = first.then(|| {
                     div()
@@ -1823,21 +1853,19 @@ impl QueryTab {
                                 )
                             })
                     }
-                    Pick::Action(label, _) => {
-                        row(SharedString::from(format!("conn-action-{ix}")), ix)
-                            .text_color(Theme::muted())
-                            .child(label.clone())
-                    }
+                    // actions are drawn below, with the dialog's entry
+                    Pick::Action(..) => unreachable!("sorted after the connections"),
                 };
                 heading.into_iter().chain([entry.into_any_element()])
             }))
             .child(
-                row("conn-other".into(), other)
-                    .when(!list.is_empty(), |d| {
+                row("conn-other".into(), dialog)
+                    .when(dialog > 0, |d| {
                         d.mt_1().border_t_1().border_color(Theme::border())
                     })
-                    .child("Other Connection…"),
-            );
+                    .child("Open Saved Connections…"),
+            )
+            .children(actions);
         let backdrop = div()
             .id("connection-backdrop")
             .absolute()
@@ -2539,6 +2567,13 @@ fn play_icon() -> impl IntoElement {
     .w(px(7.))
     .h(px(8.))
     .flex_none()
+}
+
+/// How many of the list's entries are connections; they come first.
+fn connections_in(list: &[Choice]) -> usize {
+    list.iter()
+        .take_while(|c| matches!(c.pick, Pick::Connection(..)))
+        .count()
 }
 
 #[cfg(test)]

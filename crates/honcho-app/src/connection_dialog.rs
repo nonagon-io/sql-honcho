@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use crate::controls::Control;
 use gpui::{
     actions, div, prelude::*, px, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
     PromptLevel, SharedString, Window,
@@ -863,6 +864,7 @@ fn button_with_id(
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .when(enabled, |d| d.control())
         .px_2p5()
         .py_1()
         .rounded_md()
@@ -902,6 +904,7 @@ impl Render for ConnectionDialog {
                         let id = c.id.clone();
                         div()
                             .id(SharedString::from(c.id.clone()))
+                            .control()
                             .flex()
                             .items_center()
                             .gap_2()
@@ -1036,6 +1039,7 @@ impl Render for ConnectionDialog {
         let swatch = |tag: Option<ColorTag>, active: bool| {
             div()
                 .id(SharedString::from(format!("color-{tag:?}")))
+                .control()
                 .size(px(18.))
                 .rounded_full()
                 .border_2()
@@ -1073,6 +1077,7 @@ impl Render for ConnectionDialog {
         let checkbox = |id: &'static str, label: &'static str, hint: &'static str, on: bool| {
             div()
                 .id(id)
+                .control()
                 .flex()
                 .items_center()
                 .gap_2()
@@ -1141,6 +1146,7 @@ impl Render for ConnectionDialog {
             let active = self.section == section;
             div()
                 .id(id)
+                .control()
                 .px_3()
                 .pb_1()
                 .cursor_pointer()

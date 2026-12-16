@@ -32,6 +32,8 @@ actions!(
     [
         About,
         NewFile,
+        /// A tab with no connection, whatever the current one has.
+        NewBlankTab,
         OpenFile,
         Save,
         SaveAs,
@@ -49,6 +51,9 @@ actions!(
         CloseModal,
         /// Closes the panel a plugin opened with [`Workspace::open_drawer`].
         CloseDrawer,
+        /// Tab: the next button, field or link, within an open dialog.
+        FocusNext,
+        FocusPrev,
     ]
 );
 
@@ -116,6 +121,8 @@ pub struct Workspace {
     drawers_opened: usize,
     center: Entity<crate::notifications::Center>,
     notifications_open: bool,
+    modal_focus: FocusHandle,
+    drawer_focus: FocusHandle,
 }
 
 impl Workspace {
@@ -128,6 +135,8 @@ impl Workspace {
         });
         let mut this = Self {
             focus_handle: cx.focus_handle(),
+            modal_focus: cx.focus_handle(),
+            drawer_focus: cx.focus_handle(),
             tabs: Vec::new(),
             active: 0,
             stashed: HashMap::new(),
@@ -1071,7 +1080,6 @@ impl Workspace {
             })
             .collect();
         for source in connections::sources(cx) {
-            let group = Some(SharedString::from(source.title().to_string()));
             let spaces = &cx.global::<connections::Connections>().workspaces;
             let shown: Vec<_> = source
                 .connections(cx)
@@ -1080,14 +1088,14 @@ impl Workspace {
                 .collect();
             for saved in shown {
                 list.push(Choice {
-                    group: group.clone(),
+                    group: Some(source.group(&saved, cx).into()),
                     pick: Pick::Connection(saved, None),
                     open: false,
                 });
             }
             if let Some((label, action)) = source.more() {
                 list.push(Choice {
-                    group,
+                    group: None,
                     pick: Pick::Action(label.into(), action),
                     open: false,
                 });
@@ -1125,6 +1133,45 @@ impl Workspace {
             self.active_query_tab()
                 .clone()
                 .update(cx, |q, cx| q.open_saved(saved, database, false, cx));
+        }
+    }
+
+    fn new_blank_tab(&mut self, _: &NewBlankTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_tab(String::new(), None, window, cx);
+    }
+
+    /// Moves focus along the tab stops, kept inside whatever dialog or panel
+    /// is in front so Tab never lands behind it.
+    fn focus_step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::controls::set_keyboard_focus(true) {
+            cx.notify();
+        }
+        let scope = if self.modal.is_some() {
+            self.modal_focus.clone()
+        } else if let Some(d) = &self.connection_dialog {
+            d.focus_handle(cx)
+        } else if let Some(f) = &self.routine_form {
+            f.focus_handle(cx)
+        } else if let Some(f) = &self.workspace_form {
+            f.focus_handle(cx)
+        } else if self.drawer.is_some() {
+            // from the main window too, so Tab reaches a panel opened by a click
+            self.drawer_focus.clone()
+        } else {
+            // the main window keeps its keys: Tab indents in the editor
+            return;
+        };
+        let start = window.focused(cx);
+        for _ in 0..500 {
+            if forward {
+                window.focus_next();
+            } else {
+                window.focus_prev();
+            }
+            let now = window.focused(cx);
+            if scope.contains_focused(window, cx) || now == start {
+                break;
+            }
         }
     }
 
@@ -1825,6 +1872,19 @@ impl Render for Workspace {
                 this.toggle_palette(window, cx)
             }))
             .on_action(cx.listener(|this, _: &CloseModal, window, cx| this.close_modal(window, cx)))
+            .on_action(cx.listener(Self::new_blank_tab))
+            .on_action(
+                cx.listener(|this, _: &FocusNext, window, cx| this.focus_step(true, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &FocusPrev, window, cx| this.focus_step(false, window, cx)),
+            )
+            // a click ends keyboard navigation, and its focus rings with it
+            .capture_any_mouse_down(cx.listener(|_, _, _, cx| {
+                if crate::controls::set_keyboard_focus(false) {
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener(|this, _: &CloseDrawer, _, cx| this.close_drawer(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(Some(1.), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(Some(-1.), cx)))
@@ -2165,6 +2225,7 @@ impl Workspace {
                 .id("drawer")
                 .debug_selector(|| "drawer".into())
                 .key_context("Drawer")
+                .track_focus(&self.drawer_focus)
                 .absolute()
                 .top_0()
                 .bottom_0()
@@ -2237,6 +2298,7 @@ impl Workspace {
             .child(
                 div()
                     .key_context("PluginModal")
+                    .track_focus(&self.modal_focus)
                     .occlude()
                     .p_4()
                     .bg(Theme::panel())
@@ -2251,6 +2313,9 @@ impl Workspace {
                         cx.listener(|this, _: &crate::editor_view::Cancel, window, cx| {
                             this.close_modal(window, cx)
                         }),
+                    )
+                    .on_mouse_down_out(
+                        cx.listener(|this, _, window, cx| this.close_modal(window, cx)),
                     )
                     .child(m.view.clone()),
             )

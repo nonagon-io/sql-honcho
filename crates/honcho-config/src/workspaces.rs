@@ -127,6 +127,25 @@ impl WorkspaceStore {
         }
     }
 
+    /// Adds `ids` to every workspace that already has one of their kin, so a
+    /// workspace that took one of a group's connections gets the rest too.
+    /// True if any workspace changed.
+    pub fn join_alongside(&mut self, ids: &[String], kin: impl Fn(&str) -> bool) -> bool {
+        let mut changed = false;
+        for w in &mut self.workspaces {
+            if !w.connections.iter().any(|c| kin(c)) {
+                continue;
+            }
+            for id in ids {
+                if !w.connections.contains(id) {
+                    w.connections.push(id.clone());
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     /// Replaces the workspace with the same id, or adds it at the end.
     pub fn upsert(&mut self, workspace: SavedWorkspace) {
         match self.workspaces.iter_mut().find(|w| w.id == workspace.id) {
@@ -207,6 +226,31 @@ mod tests {
         loaded.remove(&globex.id);
         assert!(loaded.active().is_none());
         assert!(loaded.shows("b"));
+    }
+
+    #[test]
+    fn a_group_joins_the_workspaces_that_have_one_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = WorkspaceStore::load(dir.path().join("w.json")).unwrap();
+        let a = SavedWorkspace {
+            connections: vec!["local".into(), "t:1:staging".into()],
+            ..SavedWorkspace::new("A")
+        };
+        let b = SavedWorkspace {
+            connections: vec!["local".into()],
+            ..SavedWorkspace::new("B")
+        };
+        store.upsert(a.clone());
+        store.upsert(b.clone());
+
+        let group = ["t:1:staging".to_string(), "t:1:prod".to_string()];
+        assert!(store.join_alongside(&group, |c| c.starts_with("t:1:")));
+        assert_eq!(
+            store.get(&a.id).unwrap().connections,
+            ["local", "t:1:staging", "t:1:prod"]
+        );
+        assert_eq!(store.get(&b.id).unwrap().connections, ["local"]);
+        assert!(!store.join_alongside(&group, |c| c.starts_with("t:1:")));
     }
 
     #[test]

@@ -244,6 +244,7 @@ impl EditorView {
             single_line: true,
             context,
             placeholder: Some(placeholder.to_string().into()),
+            focus_handle: cx.focus_handle().tab_stop(true),
             ..Self::new("", None, 0, cx)
         }
     }
