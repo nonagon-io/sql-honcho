@@ -66,6 +66,17 @@ impl WorkspaceForm {
         cx.notify();
     }
 
+    fn toggle_all(&mut self, ids: &[String], on: bool, cx: &mut Context<Self>) {
+        for id in ids {
+            if on {
+                self.chosen.insert(id.clone());
+            } else {
+                self.chosen.remove(id);
+            }
+        }
+        cx.notify();
+    }
+
     pub fn save(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).text().trim().to_string();
         if name.is_empty() {
@@ -207,21 +218,22 @@ impl Render for WorkspaceForm {
                     }))
             });
 
-        let mut last_group = None;
-        let rows = saved.into_iter().flat_map(|(group, c)| {
-            let heading = (group.is_some() && group != last_group).then(|| {
-                div()
-                    .px_2()
-                    .pt_1()
-                    .text_color(Theme::muted())
-                    .child(group.clone().unwrap_or_default())
-                    .into_any_element()
-            });
-            last_group = group;
-            let on = self.chosen.contains(&c.id);
-            let id = c.id.clone();
-            let row = div()
-                .id(SharedString::from(format!("ws-conn-{}", c.id)))
+        // a plugin's group comes as a whole: a teammate's connections all
+        // follow the workspace, including ones they share later
+        let mut groups: Vec<(String, Vec<honcho_config::SavedConnection>)> = Vec::new();
+        let mut own = Vec::new();
+        for (group, c) in saved {
+            match group {
+                None => own.push(c),
+                Some(g) => match groups.iter_mut().find(|(t, _)| *t == g) {
+                    Some((_, list)) => list.push(c),
+                    None => groups.push((g, vec![c])),
+                },
+            }
+        }
+        let row = |id: SharedString, on: bool| {
+            div()
+                .id(id)
                 .control()
                 .flex()
                 .items_center()
@@ -231,16 +243,51 @@ impl Render for WorkspaceForm {
                 .cursor_pointer()
                 .hover(|d| d.bg(Theme::border()))
                 .child(tick(on))
+        };
+        let name = |c: &honcho_config::SavedConnection| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .overflow_hidden()
+                .whitespace_nowrap()
                 .child(color_dot(c.color))
-                .child(
-                    div()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(c.name.clone()),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, cx)));
-            heading.into_iter().chain([row.into_any_element()])
+                .child(c.name.clone())
+        };
+        let own_rows = own.into_iter().map(|c| {
+            let id = c.id.clone();
+            row(
+                SharedString::from(format!("ws-conn-{}", c.id)),
+                self.chosen.contains(&c.id),
+            )
+            .child(name(&c))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, cx)))
+            .into_any_element()
         });
+        let group_rows = groups.into_iter().enumerate().map(|(ix, (title, list))| {
+            let ids: Vec<String> = list.iter().map(|c| c.id.clone()).collect();
+            let on = ids.iter().any(|id| self.chosen.contains(id));
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    row(SharedString::from(format!("ws-group-{ix}")), on)
+                        .debug_selector(move || format!("ws-group-{ix}"))
+                        .child(title)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.toggle_all(&ids, !on, cx)),
+                        ),
+                )
+                .children(list.iter().map(|c| {
+                    div()
+                        .pl(px(30.))
+                        .pr_2()
+                        .text_color(Theme::muted())
+                        .child(name(c))
+                }))
+                .into_any_element()
+        });
+        let rows = own_rows.chain(group_rows).collect::<Vec<_>>();
 
         let form =
             div()

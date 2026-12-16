@@ -182,6 +182,19 @@ pub fn join_workspace(id: &str, cx: &mut App) -> Result<(), String> {
     state.save_workspaces()
 }
 
+/// Adds `ids` to the workspaces that already have one of their kin.
+pub fn join_alongside(
+    ids: &[String],
+    kin: impl Fn(&str) -> bool,
+    cx: &mut App,
+) -> Result<(), String> {
+    let state = cx.global_mut::<Connections>();
+    if !state.workspaces.join_alongside(ids, kin) {
+        return Ok(());
+    }
+    state.save_workspaces()
+}
+
 /// Every plugin's connections, each with its group's title.
 pub fn from_sources(cx: &App) -> Vec<(String, SavedConnection)> {
     sources(cx)

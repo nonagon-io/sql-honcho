@@ -3402,3 +3402,69 @@ fn a_plugins_connections_are_offered_and_open_through_it(cx: &mut TestAppContext
         ])
     );
 }
+
+struct Pair;
+
+impl crate::connections::ConnectionSource for Pair {
+    fn title(&self) -> &str {
+        "From teammates"
+    }
+
+    fn group(&self, _: &honcho_config::SavedConnection, _: &App) -> String {
+        "From alice".into()
+    }
+
+    fn connections(&self, _: &App) -> Vec<honcho_config::SavedConnection> {
+        ["shop", "prod"]
+            .map(|n| {
+                let mut saved = honcho_config::SavedConnection::new(n, DriverKind::Fake);
+                saved.id = format!("teammate:alice:{n}");
+                saved
+            })
+            .into()
+    }
+
+    fn open(
+        &self,
+        _: &honcho_config::SavedConnection,
+        _: Option<String>,
+        _: &App,
+    ) -> gpui::Task<Result<honcho_db::Session, honcho_db::DbError>> {
+        unreachable!()
+    }
+}
+
+#[gpui::test]
+fn a_workspace_takes_a_plugins_group_whole(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx, vec![]);
+    cx.update(|_, cx| crate::connections::add_source(Pair, cx));
+    let chosen = |cx: &mut VisualTestContext| {
+        cx.read(|cx| {
+            cx.global::<Connections>()
+                .workspaces
+                .active()
+                .map(|w| w.connections.clone())
+                .unwrap_or_default()
+        })
+    };
+    let form =
+        |cx: &mut VisualTestContext| ws.read_with(cx, |ws, _| ws.workspace_form().unwrap().clone());
+
+    ws.update_in(cx, |ws, window, cx| ws.edit_workspace(None, window, cx));
+    form(cx).update(cx, |f, cx| f.fill("Acme", &[], cx));
+    cx.run_until_parked();
+    let at = cx.debug_bounds("ws-group-0").expect("alice's row").center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    form(cx).update(cx, |f, cx| f.save(cx));
+    cx.run_until_parked();
+    assert_eq!(chosen(cx), ["teammate:alice:shop", "teammate:alice:prod"]);
+
+    let acme = cx.read(|cx| cx.global::<Connections>().workspaces.active().cloned());
+    ws.update_in(cx, |ws, window, cx| ws.edit_workspace(acme, window, cx));
+    cx.run_until_parked();
+    let at = cx.debug_bounds("ws-group-0").unwrap().center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    form(cx).update(cx, |f, cx| f.save(cx));
+    cx.run_until_parked();
+    assert!(chosen(cx).is_empty());
+}
