@@ -1608,6 +1608,7 @@ impl Workspace {
 
     fn render_notifications(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = std::time::Instant::now();
+        let sound = self.center.read(cx).sound;
         let entries = &self.center.read(cx).entries;
         let rows = entries.iter().map(|e| {
             let id = e.id;
@@ -1686,18 +1687,34 @@ impl Workspace {
                     .border_color(Theme::border())
                     .text_color(Theme::muted())
                     .child("Notifications")
-                    .when(!entries.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .id("notifications-clear")
-                                .text_color(Theme::accent())
-                                .cursor_pointer()
-                                .child("Clear")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.center.update(cx, |c, cx| c.clear(cx))
-                                })),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .flex()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .id("notifications-sound")
+                                    .debug_selector(|| "notifications-sound".into())
+                                    .text_color(Theme::accent())
+                                    .cursor_pointer()
+                                    .child(if sound { "Mute Sound" } else { "Unmute Sound" })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.center.update(cx, |c, cx| c.set_sound(!sound, cx))
+                                    })),
+                            )
+                            .when(!entries.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .id("notifications-clear")
+                                        .text_color(Theme::accent())
+                                        .cursor_pointer()
+                                        .child("Clear")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.center.update(cx, |c, cx| c.clear(cx))
+                                        })),
+                                )
+                            }),
+                    ),
             )
             .child(
                 div()
