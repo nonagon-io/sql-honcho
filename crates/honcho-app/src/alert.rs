@@ -141,10 +141,9 @@ mod linux {
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
 
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{
-        ClientMessageEvent, ConnectionExt, EventMask, CLIENT_MESSAGE_EVENT,
+        AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, CLIENT_MESSAGE_EVENT,
     };
 
     /// Whichever player the desktop has; there's no sound API to link.
@@ -179,45 +178,58 @@ mod linux {
             .is_ok_and(|s| s.success())
     }
 
-    /// Asks the window manager to mark the window, as `_NET_WM_STATE` says.
-    /// Wayland has no way to without the window's own connection.
-    pub fn attention(window: &gpui::Window) {
-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
-            return;
-        };
-        let id = match handle.as_raw() {
-            RawWindowHandle::Xlib(h) => h.window as u32,
-            RawWindowHandle::Xcb(h) => h.window.get(),
-            _ => return,
-        };
-        std::thread::spawn(move || {
-            let _ = demand_attention(id);
+    /// Asks the window manager to mark our windows, as `_NET_WM_STATE`
+    /// says. gpui's X11 window has no raw handle, so they're found by pid.
+    /// Under Wayland there's nothing of ours on the X server to find.
+    pub fn attention(_: &gpui::Window) {
+        std::thread::spawn(|| {
+            let _ = demand_attention();
         });
     }
 
-    fn demand_attention(id: u32) -> Result<(), Box<dyn std::error::Error>> {
+    fn demand_attention() -> Result<(), Box<dyn std::error::Error>> {
         let (conn, screen) = x11rb::connect(None)?;
         let root = conn.setup().roots[screen].root;
-        let state = conn.intern_atom(false, b"_NET_WM_STATE")?.reply()?.atom;
-        let attention = conn
-            .intern_atom(false, b"_NET_WM_STATE_DEMANDS_ATTENTION")?
-            .reply()?
-            .atom;
-        const ADD: u32 = 1;
-        let event = ClientMessageEvent {
-            response_type: CLIENT_MESSAGE_EVENT,
-            format: 32,
-            sequence: 0,
-            window: id,
-            type_: state,
-            data: [ADD, attention, 0, 1, 0].into(),
+        let atom = |name: &[u8]| -> Result<u32, Box<dyn std::error::Error>> {
+            Ok(conn.intern_atom(false, name)?.reply()?.atom)
         };
-        conn.send_event(
-            false,
-            root,
-            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
-            event,
-        )?;
+        let state = atom(b"_NET_WM_STATE")?;
+        let attention = atom(b"_NET_WM_STATE_DEMANDS_ATTENTION")?;
+        let pid_atom = atom(b"_NET_WM_PID")?;
+        let list = conn
+            .get_property(
+                false,
+                root,
+                atom(b"_NET_CLIENT_LIST")?,
+                AtomEnum::WINDOW,
+                0,
+                1024,
+            )?
+            .reply()?;
+        let me = std::process::id();
+        for id in list.value32().into_iter().flatten() {
+            let pid = conn
+                .get_property(false, id, pid_atom, AtomEnum::CARDINAL, 0, 1)?
+                .reply()?;
+            if pid.value32().and_then(|mut v| v.next()) != Some(me) {
+                continue;
+            }
+            const ADD: u32 = 1;
+            let event = ClientMessageEvent {
+                response_type: CLIENT_MESSAGE_EVENT,
+                format: 32,
+                sequence: 0,
+                window: id,
+                type_: state,
+                data: [ADD, attention, 0, 1, 0].into(),
+            };
+            conn.send_event(
+                false,
+                root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                event,
+            )?;
+        }
         conn.flush()?;
         Ok(())
     }
