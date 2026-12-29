@@ -18,6 +18,7 @@ pub struct Notification {
     pub(crate) body: Option<SharedString>,
     pub(crate) color: Hsla,
     pub(crate) on_open: Option<OnOpen>,
+    pub(crate) urgent: bool,
 }
 
 impl Notification {
@@ -27,7 +28,15 @@ impl Notification {
             body: None,
             color: Theme::accent(),
             on_open: None,
+            urgent: false,
         }
+    }
+
+    /// Someone is waiting on it: the Dock icon keeps bouncing until the app
+    /// is looked at, instead of once.
+    pub fn urgent(mut self) -> Self {
+        self.urgent = true;
+        self
     }
 
     /// A second line, cut to fit.
@@ -69,6 +78,17 @@ pub(crate) struct Center {
     /// Arrived since the list was last open.
     pub unseen: usize,
     next: u64,
+    pub sound: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Saved {
+    sound: bool,
+}
+
+fn saved_path(cx: &App) -> Option<std::path::PathBuf> {
+    let state = cx.try_global::<crate::connections::Connections>()?;
+    Some(state.store.path().with_file_name("notifications.json"))
 }
 
 struct GlobalCenter(Entity<Center>);
@@ -79,14 +99,41 @@ pub(crate) fn center(cx: &mut App) -> Entity<Center> {
     if let Some(c) = cx.try_global::<GlobalCenter>() {
         return c.0.clone();
     }
-    let c = cx.new(|_| Center::default());
+    let sound = saved_path(cx)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<Saved>(&t).ok())
+        .is_none_or(|s| s.sound);
+    let c = cx.new(|_| Center {
+        sound,
+        ..Default::default()
+    });
+    let mut shown = 0;
+    cx.observe(&c, move |c, cx| {
+        let unseen = c.read(cx).unseen;
+        if unseen != shown {
+            shown = unseen;
+            crate::alert::badge(unseen);
+        }
+    })
+    .detach();
     cx.set_global(GlobalCenter(c.clone()));
     c
 }
 
 /// Adds a notification to the bell in every window.
 pub fn notify(n: Notification, cx: &mut App) -> NotificationId {
-    center(cx).update(cx, |c, cx| {
+    let center = center(cx);
+    if center.read(cx).sound {
+        crate::alert::chime();
+    }
+    let urgent = n.urgent;
+    // a window can't be touched while it's handling something, so later
+    cx.defer(move |cx| {
+        if let Some(w) = cx.windows().first() {
+            let _ = w.update(cx, |_, window, _| crate::alert::attention(window, urgent));
+        }
+    });
+    center.update(cx, |c, cx| {
         let id = NotificationId(c.next);
         c.next += 1;
         c.entries.insert(
@@ -121,6 +168,18 @@ pub fn dismiss(id: NotificationId, cx: &mut App) {
 }
 
 impl Center {
+    pub fn set_sound(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.sound = on;
+        if let Some(path) = saved_path(cx) {
+            let text = serde_json::to_string(&Saved { sound: on }).unwrap_or_default();
+            cx.background_spawn(async move {
+                let _ = std::fs::write(path, text);
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
     pub fn seen(&mut self, cx: &mut Context<Self>) {
         if self.unseen > 0 {
             self.unseen = 0;

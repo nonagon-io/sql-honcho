@@ -3114,6 +3114,25 @@ fn plugins_ring_the_bell_and_add_tools(cx: &mut TestAppContext) {
     click("bell", cx);
     click("bell", cx);
     assert!(!ws.read_with(cx, |ws, _| ws.notifications_open()));
+
+    // sound is on until it's muted, and stays muted next time
+    let sound = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| crate::notifications::center(cx).read(cx).sound)
+    };
+    assert!(sound(cx));
+    click("bell", cx);
+    click("notifications-sound", cx);
+    assert!(!sound(cx));
+    cx.run_until_parked();
+    let saved = cx.update(|_, cx| {
+        let path = cx
+            .global::<Connections>()
+            .store
+            .path()
+            .with_file_name("notifications.json");
+        std::fs::read_to_string(path).unwrap()
+    });
+    assert_eq!(saved, r#"{"sound":false}"#);
 }
 
 struct SharingPanel;

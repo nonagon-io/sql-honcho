@@ -1,3 +1,4 @@
+mod alert;
 mod browser;
 mod catalog;
 mod commands;
