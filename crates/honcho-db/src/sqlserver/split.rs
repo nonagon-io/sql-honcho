@@ -225,6 +225,313 @@ pub fn statements<'a>(batch: &Statement<'a>) -> Vec<Statement<'a>> {
         .collect()
 }
 
+/// The statements of a batch, each in one piece, for asking about the ones
+/// that change something. [`statements`] cuts too often for that: it would
+/// ask about the UPDATE in `ON UPDATE CASCADE`, and split an UPDATE from its
+/// WHERE.
+pub fn whole_statements<'a>(batch: &Statement<'a>) -> Vec<Statement<'a>> {
+    let sql = batch.text;
+    let tokens = tokens(sql);
+    let mut found: Vec<(usize, usize)> = Vec::new();
+    // the statement being read: its first byte, and the end of its last token
+    let mut current: Option<(usize, usize)> = None;
+    let mut head = Head::default();
+    let (mut parens, mut cases) = (0usize, 0usize);
+    for (i, t) in tokens.iter().enumerate() {
+        let mut starts = current.is_none();
+        match t.kind {
+            Kind::End => {
+                found.extend(current.take());
+                (parens, cases) = (0, 0);
+                continue;
+            }
+            Kind::Open => parens += 1,
+            Kind::Close => parens = parens.saturating_sub(1),
+            // no statement starts inside parentheses
+            Kind::Word if parens == 0 && !after_dot(&tokens, i) => {
+                if t.is("CASE") {
+                    cases += 1;
+                } else if t.is("END") && cases > 0 {
+                    cases -= 1;
+                } else if t.is("END") || (t.is("ELSE") && cases == 0) {
+                    starts = true;
+                } else if let Some(word) = STATEMENT_STARTS.iter().find(|k| t.is(k)) {
+                    starts |= !head.takes(word, &tokens, i);
+                }
+            }
+            _ => {}
+        }
+        if starts {
+            found.extend(current.take());
+            current = Some((t.start, t.end()));
+            head = Head::new(&tokens, i);
+            if defines_routine(&tokens[i..]) {
+                // it has to be the only statement of its batch, and what is
+                // in the body doesn't run now
+                let last = tokens.iter().rfind(|t| t.kind != Kind::End);
+                current = Some((t.start, last.map_or(t.end(), Token::end)));
+                break;
+            }
+        } else if let Some((_, end)) = &mut current {
+            *end = t.end();
+            if parens == 0 && t.kind == Kind::Word {
+                head.read(t);
+            }
+        }
+    }
+    found.extend(current);
+
+    let (mut line, mut counted) = (batch.line, 0);
+    found
+        .into_iter()
+        .map(|(start, end)| {
+            line += sql[counted..start].matches('\n').count() as u32;
+            counted = start;
+            Statement {
+                text: &sql[start..end],
+                start: batch.start + start,
+                line,
+            }
+        })
+        .collect()
+}
+
+/// What the statement being read starts with, to tell its own clauses from
+/// the next statement.
+#[derive(Default)]
+struct Head {
+    verb: &'static str,
+    /// Still to come: the SET of an UPDATE or ALTER, the rows of an INSERT,
+    /// the statement a WITH is for, or who a GRANT is to.
+    waiting: bool,
+}
+
+impl Head {
+    fn new(tokens: &[Token], i: usize) -> Self {
+        let verb = STATEMENT_STARTS.iter().find(|k| tokens[i].is(k));
+        // BULK INSERT has no SELECT or EXEC to wait for
+        let bulk = i > 0 && tokens[i - 1].is("BULK");
+        Self {
+            verb: verb.copied().unwrap_or(""),
+            waiting: !bulk,
+        }
+    }
+
+    /// Whether `word`, which could start a statement, belongs to this one.
+    fn takes(&self, word: &str, tokens: &[Token], i: usize) -> bool {
+        let prev = |words: &[&str]| i > 0 && words.iter().any(|w| tokens[i - 1].is(w));
+        let next = |words: &[&str]| {
+            let t = tokens.get(i + 1);
+            t.is_some_and(|t| words.iter().any(|w| t.is(w)))
+        };
+        let open = |i: usize| tokens.get(i).is_some_and(|t| t.kind == Kind::Open);
+        let waits = |verbs: &[&str]| self.waiting && verbs.contains(&self.verb);
+        let defines = matches!(self.verb, "ALTER" | "CREATE");
+        // the names of permissions
+        if waits(&["GRANT", "DENY", "REVOKE"]) {
+            return true;
+        }
+        match word {
+            "SELECT" => {
+                waits(&["INSERT", "WITH"]) || prev(&["UNION", "ALL", "EXCEPT", "INTERSECT"])
+            }
+            "EXEC" | "EXECUTE" => waits(&["INSERT"]),
+            // UPDATE SET in a MERGE, ON DELETE SET NULL
+            "SET" => waits(&["UPDATE", "ALTER"]) || prev(&["UPDATE", "DELETE"]),
+            "INSERT" | "UPDATE" | "DELETE" => {
+                waits(&["WITH"])
+                    // WHEN MATCHED THEN UPDATE, CURSOR FOR ... FOR UPDATE
+                    || prev(&["THEN", "FOR"])
+                    // unlike the ON of SET NOCOUNT ON
+                    || (defines && prev(&["ON"]) && next(&["CASCADE", "NO", "SET"]))
+                    // security policies
+                    || (defines && prev(&["AFTER", "BEFORE"]))
+            }
+            "MERGE" => {
+                waits(&["WITH"]) || next(&["JOIN"]) || (self.verb == "ALTER" && next(&["RANGE"]))
+            }
+            // a hint or an option, unless it names a query
+            "WITH" => {
+                let named = tokens
+                    .get(i + 1)
+                    .is_some_and(|t| matches!(t.kind, Kind::Word | Kind::Quoted));
+                let query = open(i + 2) || tokens.get(i + 2).is_some_and(|t| t.is("AS"));
+                !(named && query)
+            }
+            // DROP TABLE IF EXISTS t
+            "IF" => next(&["EXISTS"]) && !open(i + 2),
+            "ALTER" => self.verb == "ALTER" && next(&["COLUMN"]),
+            "DROP" => {
+                let part = [
+                    "COLUMN",
+                    "CONSTRAINT",
+                    "ENCRYPTION",
+                    "FILE",
+                    "MEMBER",
+                    "PERIOD",
+                ];
+                self.verb == "ALTER" && (next(&part) || open(i + 1))
+            }
+            "GRANT" => prev(&["WITH"]),
+            _ => false,
+        }
+    }
+
+    /// Notes a word that turned out to be part of this statement.
+    fn read(&mut self, t: &Token) {
+        if !self.waiting {
+            return;
+        }
+        let came: &[&str] = match self.verb {
+            "UPDATE" | "ALTER" => &["SET"],
+            "INSERT" => &["VALUES", "SELECT", "EXEC", "EXECUTE"],
+            "GRANT" | "DENY" | "REVOKE" => &["TO", "FROM"],
+            "WITH" => &["SELECT", "INSERT", "UPDATE", "DELETE", "MERGE"],
+            _ => return,
+        };
+        if let Some(word) = came.iter().find(|w| t.is(w)) {
+            if self.verb == "WITH" {
+                self.verb = word;
+            } else {
+                self.waiting = false;
+            }
+        }
+    }
+}
+
+/// Whether a statement creates or alters something with a body: a
+/// procedure, function, trigger or view.
+fn defines_routine(tokens: &[Token]) -> bool {
+    let is = |i: usize, w: &str| tokens.get(i).is_some_and(|t: &Token| t.is(w));
+    let what = if is(0, "CREATE") && is(1, "OR") && is(2, "ALTER") {
+        3
+    } else if is(0, "CREATE") || is(0, "ALTER") {
+        1
+    } else {
+        return false;
+    };
+    ["PROC", "PROCEDURE", "FUNCTION", "TRIGGER", "VIEW"]
+        .iter()
+        .any(|w| is(what, w))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Word,
+    /// A string or a quoted name.
+    Quoted,
+    Open,
+    Close,
+    /// `;`
+    End,
+    Other,
+}
+
+struct Token<'a> {
+    kind: Kind,
+    text: &'a str,
+    start: usize,
+}
+
+impl Token<'_> {
+    fn is(&self, word: &str) -> bool {
+        self.kind == Kind::Word && self.text.eq_ignore_ascii_case(word)
+    }
+
+    fn end(&self) -> usize {
+        self.start + self.text.len()
+    }
+}
+
+/// Whether token `i` is part of a longer name, as in `dbo.update`.
+fn after_dot(tokens: &[Token], i: usize) -> bool {
+    i > 0 && tokens[i - 1].text == "."
+}
+
+/// Everything in a batch but blanks and comments.
+fn tokens(sql: &str) -> Vec<Token<'_>> {
+    let b = sql.as_bytes();
+    let run = |i: usize, f: fn(u8) -> bool| {
+        let len = b[i..].iter().position(|&c| !f(c));
+        len.map_or(b.len(), |n| i + n)
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let start = i;
+        let c = b[i];
+        let kind = match c {
+            _ if c.is_ascii_whitespace() => {
+                i += 1;
+                continue;
+            }
+            b'-' if b.get(i + 1) == Some(&b'-') => {
+                i = line_end(b, i);
+                continue;
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                // these nest
+                let mut depth = 1;
+                i += 2;
+                while i < b.len() && depth > 0 {
+                    match &b[i..] {
+                        [b'/', b'*', ..] => (depth, i) = (depth + 1, i + 2),
+                        [b'*', b'/', ..] => (depth, i) = (depth - 1, i + 2),
+                        _ => i += 1,
+                    }
+                }
+                continue;
+            }
+            b'\'' | b'"' | b'[' => {
+                let close = if c == b'[' { b']' } else { c };
+                i += 1;
+                while i < b.len() {
+                    if b[i] != close {
+                        i += 1;
+                    } else if b.get(i + 1) == Some(&close) {
+                        // doubled closer is an escaped one
+                        i += 2;
+                    } else {
+                        break;
+                    }
+                }
+                i = (i + 1).min(b.len());
+                Kind::Quoted
+            }
+            b'(' | b')' | b';' => {
+                i += 1;
+                match c {
+                    b'(' => Kind::Open,
+                    b')' => Kind::Close,
+                    _ => Kind::End,
+                }
+            }
+            b'0'..=b'9' => {
+                i = run(i, |c| c.is_ascii_digit() || c == b'.');
+                Kind::Other
+            }
+            _ if is_word(c) => {
+                i = run(i, is_word);
+                Kind::Word
+            }
+            _ => {
+                i += 1;
+                Kind::Other
+            }
+        };
+        out.push(Token {
+            kind,
+            text: &sql[start..i],
+            start,
+        });
+    }
+    out
+}
+
+fn is_word(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'@' | b'#' | b'$') || c >= 0x80
+}
+
 fn line_end(b: &[u8], i: usize) -> usize {
     b[i..]
         .iter()
@@ -345,6 +652,121 @@ mod tests {
                 st.text
             );
         }
+    }
+
+    fn whole(sql: &str) -> Vec<&str> {
+        split(sql)
+            .iter()
+            .flat_map(whole_statements)
+            .map(|s| s.text)
+            .collect()
+    }
+
+    #[test]
+    fn whole_statements_need_no_semicolon() {
+        for sql in [
+            "SELECT 1; DELETE FROM t WHERE a = 1;",
+            "SELECT 1 DELETE FROM t WHERE a = 1",
+            "SELECT 1\n/* then /* the */ rest; */ DELETE FROM t WHERE a = 1 -- done",
+        ] {
+            assert_eq!(whole(sql), ["SELECT 1", "DELETE FROM t WHERE a = 1"]);
+        }
+        assert_eq!(
+            whole("BEGIN TRAN\nUPDATE t SET a = 1\nCOMMIT"),
+            ["BEGIN TRAN", "UPDATE t SET a = 1", "COMMIT"]
+        );
+        assert_eq!(
+            whole("SET NOCOUNT ON DELETE t SET NOCOUNT OFF"),
+            ["SET NOCOUNT ON", "DELETE t", "SET NOCOUNT OFF"]
+        );
+        assert_eq!(
+            whole("IF @a = 1 BEGIN DELETE t END ELSE DROP TABLE t"),
+            [
+                "IF @a = 1",
+                "BEGIN",
+                "DELETE t",
+                "END",
+                "ELSE",
+                "DROP TABLE t"
+            ]
+        );
+        let sql = "-- first\nSELECT 'ก'\nGO\n\nSELECT 2;\nDELETE t";
+        let s: Vec<_> = split(sql).iter().flat_map(whole_statements).collect();
+        assert_eq!(s.iter().map(|s| s.line).collect::<Vec<_>>(), [2, 5, 6]);
+        for s in &s {
+            assert_eq!(&sql[s.start..s.start + s.text.len()], s.text);
+        }
+    }
+
+    #[test]
+    fn whole_statements_keep_their_clauses() {
+        for sql in [
+            "UPDATE t WITH (ROWLOCK) SET a = CASE b WHEN 1 THEN 2 ELSE 3 END WHERE c = 1",
+            "DELETE FROM t WHERE a IN (SELECT b FROM u)",
+            "INSERT INTO t (a) SELECT 1 UNION ALL SELECT 2",
+            "INSERT t EXEC dbo.p",
+            "WITH x AS (SELECT TOP 1 * FROM t) DELETE FROM x",
+            "WITH [x] (a) AS (SELECT 1) UPDATE x SET a = 1 WHERE a = 2",
+            "MERGE t USING s ON t.a = s.a WHEN MATCHED THEN UPDATE SET b = 1 \
+             WHEN NOT MATCHED THEN INSERT (a) VALUES (1) \
+             WHEN NOT MATCHED BY SOURCE THEN DELETE",
+            "SELECT * FROM t INNER MERGE JOIN u ON t.a = u.a",
+            "SELECT 'drop', [delete], dbo.[a].exec, @update FROM t",
+            "DROP TABLE IF EXISTS t",
+            "ALTER TABLE t ALTER COLUMN a int",
+            "ALTER TABLE t DROP COLUMN a",
+            "ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES u (a) \
+             ON DELETE SET NULL ON UPDATE CASCADE",
+            "GRANT SELECT, INSERT, EXECUTE ON t TO u WITH GRANT OPTION",
+            "DENY DELETE ON t TO u",
+        ] {
+            assert_eq!(whole(sql), [sql]);
+        }
+        // and end where the next one starts
+        assert_eq!(
+            whole("WITH x AS (SELECT 1 a) SELECT * FROM x INSERT t VALUES (1) EXEC p"),
+            [
+                "WITH x AS (SELECT 1 a) SELECT * FROM x",
+                "INSERT t VALUES (1)",
+                "EXEC p"
+            ]
+        );
+        assert_eq!(
+            whole("ALTER TABLE t ADD a int DROP TABLE u"),
+            ["ALTER TABLE t ADD a int", "DROP TABLE u"]
+        );
+        assert_eq!(
+            whole("DECLARE c CURSOR FOR SELECT a FROM t FOR UPDATE OF a OPEN c"),
+            [
+                "DECLARE c CURSOR FOR",
+                "SELECT a FROM t FOR UPDATE OF a OPEN c"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_routine_is_one_whole_statement() {
+        for sql in [
+            "CREATE PROCEDURE p AS BEGIN DELETE FROM t; DROP TABLE t; END",
+            "CREATE OR ALTER PROC p AS DELETE FROM t",
+            "ALTER FUNCTION f() RETURNS int AS BEGIN DECLARE @a int; RETURN @a END",
+            "CREATE TRIGGER g ON t AFTER INSERT, UPDATE AS IF UPDATE(a) DELETE FROM u",
+        ] {
+            assert_eq!(whole(sql), [sql]);
+            assert_eq!(
+                whole(&format!("-- new\n{sql};\nGO\nSELECT 1")),
+                [sql, "SELECT 1"]
+            );
+        }
+    }
+
+    #[test]
+    fn whole_statements_of_broken_input() {
+        assert_eq!(whole("SELECT 'abc"), ["SELECT 'abc"]);
+        assert_eq!(whole("SELECT [ก"), ["SELECT [ก"]);
+        assert_eq!(whole("SELECT 1 /* open DELETE t"), ["SELECT 1"]);
+        assert_eq!(whole("SELECT 1) DELETE t"), ["SELECT 1)", "DELETE t"]);
+        assert_eq!(whole("/* nothing */ ;;"), [";;"; 0]);
     }
 
     #[test]

@@ -17,7 +17,7 @@ use crate::script::Statement;
 use crate::types::*;
 use crate::{Canceller, Connection, DbError, Driver, Plan, Result, ResultSink};
 
-pub use split::split;
+pub use split::{split, whole_statements};
 
 type Client = tiberius::Client<Compat<TcpStream>>;
 

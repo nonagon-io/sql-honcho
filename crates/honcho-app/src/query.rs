@@ -2327,7 +2327,7 @@ fn change_warning(
     connection: &str,
 ) -> Option<(String, String)> {
     const SHOWN: usize = 8;
-    let found: Vec<_> = script::split(driver, &target.text)
+    let found: Vec<_> = script::statements(driver, &target.text)
         .into_iter()
         .filter_map(|s| Some((s.line, script::change_kind(s.text)?, s.text)))
         .collect();
@@ -2641,6 +2641,38 @@ mod tests {
             "Line 10: insert into t values (1)\n\
              Line 11: truncate logs\n    Removes every row in the table.\n\
              Line 12: drop table t\n    Drops it with everything in it."
+        );
+    }
+
+    #[test]
+    fn change_warning_looks_inside_sql_server_batches() {
+        let w = |text: &str| {
+            let target = Target {
+                text: text.into(),
+                range: 0..0,
+                first_line: 9,
+                mode: RunMode::Execute,
+            };
+            change_warning(DriverKind::SqlServer, &target, "prod")
+        };
+        assert_eq!(w("select 1\nselect 2"), None);
+
+        let (title, detail) = w("select count(*) from t\ndelete from t").unwrap();
+        assert_eq!(title, "Run this DELETE on prod?");
+        assert_eq!(
+            detail,
+            "Line 11: delete from t\n    No WHERE: this changes every row in the table."
+        );
+
+        let (title, detail) =
+            w("begin tran\nupdate t set a = 1\n  where b = 2;\ndrop table u\ncommit\ngo\nexec p")
+                .unwrap();
+        assert_eq!(title, "Run 3 statements that change data on prod?");
+        assert_eq!(
+            detail,
+            "Line 11: update t set a = 1 where b = 2\n\
+             Line 13: drop table u\n    Drops it with everything in it.\n\
+             Line 16: exec p\n    Runs code that may change anything."
         );
     }
 

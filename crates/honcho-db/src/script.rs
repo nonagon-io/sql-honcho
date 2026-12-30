@@ -31,6 +31,20 @@ pub fn split(kind: crate::DriverKind, sql: &str) -> Vec<Statement<'_>> {
     }
 }
 
+/// The single statements of a script, for asking about the ones that change
+/// something. On SQL Server [`split`] gives whole `GO` batches, which would
+/// hide all but the first statement of each.
+pub fn statements(kind: crate::DriverKind, sql: &str) -> Vec<Statement<'_>> {
+    let parts = split(kind, sql);
+    match kind {
+        crate::DriverKind::SqlServer => parts
+            .iter()
+            .flat_map(crate::sqlserver::whole_statements)
+            .collect(),
+        _ => parts,
+    }
+}
+
 /// Names the statement kind when it changes every row of a table: UPDATE
 /// or DELETE without a WHERE.
 pub fn unfiltered_write(statement: &str) -> Option<&'static str> {
@@ -210,6 +224,37 @@ mod tests {
         );
         assert_eq!(change_kind("create orders_view as select 1"), None);
         assert_eq!(change_kind("-- drop\nselect 1"), None);
+    }
+
+    #[test]
+    fn changes_inside_a_batch() {
+        use crate::DriverKind::*;
+        let kinds = |kind, sql| -> Vec<_> {
+            statements(kind, sql)
+                .iter()
+                .filter_map(|s| change_kind(s.text))
+                .collect()
+        };
+        for sql in [
+            "SELECT 1; DELETE FROM t",
+            "SELECT COUNT(*) FROM t\nDELETE FROM t",
+            "SELECT 1\nGO\nDELETE FROM t",
+            "BEGIN TRAN DELETE FROM t COMMIT",
+            "SET NOCOUNT ON\nDELETE FROM t",
+            "DECLARE @a int = 1; DELETE FROM t WHERE a = @a",
+            "IF EXISTS (SELECT 1 FROM t) DELETE FROM t",
+        ] {
+            assert_eq!(kinds(SqlServer, sql), ["DELETE"], "{sql}");
+        }
+        for sql in [
+            "SELECT 1 SELECT 'DELETE FROM t' -- DROP TABLE t",
+            "SELECT 1; CREATE TABLE t (a int REFERENCES u (a) ON DELETE CASCADE)",
+            "CREATE PROCEDURE p AS DELETE FROM t",
+            "DECLARE c CURSOR FOR SELECT a FROM t FOR UPDATE",
+        ] {
+            assert_eq!(kinds(SqlServer, sql), [""; 0], "{sql}");
+        }
+        assert_eq!(kinds(MySql, "SELECT 1; DELETE FROM t"), ["DELETE"]);
     }
 
     #[test]
